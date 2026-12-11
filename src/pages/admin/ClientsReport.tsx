@@ -1,399 +1,335 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronLeft, ChevronRight, Download, Search } from 'lucide-react';
+import { format, parseISO } from 'date-fns';
 import { supabase } from '../../lib/supabase';
-import { 
-    BarChart, 
-    Bar, 
-    XAxis, 
-    YAxis, 
-    CartesianGrid, 
-    Tooltip, 
-    ResponsiveContainer, 
-    Cell,
-} from 'recharts';
-import { 
-    Users, 
-    ArrowLeft, 
-    Search,
-    Download,
-    Phone,
-    User,
-    Calendar,
-    Activity,
-    ChevronLeft,
-    ChevronRight,
-    Award,
-    DollarSign
-} from 'lucide-react';
-import { Link } from 'react-router-dom';
-import { format, subMonths } from 'date-fns';
+import { DashboardDateFilter, type DateSelection } from '../../components/dashboard/DashboardDateFilter';
+import ClientBookingDrawer from '../../components/dashboard/ClientBookingDrawer';
+import { buildClientDirectory, clientReport, clientReportCsv, type ClientBooking, type ClientRow } from '../../lib/clientMetrics';
+import { countFormat, dashboardDate, dashboardRanges, kes, percentage, validDashboardDate } from '../../lib/dashboardMetrics';
+import { cn } from '../../lib/utils';
 
-export default function ClientsReport() {
-    const [loading, setLoading] = useState(true);
-    const [clientStats, setClientStats] = useState<any[]>([]);
-    const [allClients, setAllClients] = useState<any[]>([]);
-    const [totalRevenue, setTotalRevenue] = useState(0);
-    
-    // Filtering & Pagination State
-    const [searchTerm, setSearchTerm] = useState('');
-    const [currentPage, setCurrentPage] = useState(1);
-    const rowsPerPage = 10;
+const card = 'min-w-0 rounded-[10px] border border-gray-200 bg-white';
+const control = 'h-9 min-w-0 rounded-md border border-gray-200 bg-white px-2.5 text-sm text-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700';
+const compactNumber = new Intl.NumberFormat('en-KE', { notation: 'compact', maximumFractionDigits: 1 });
+const pageSize = 15;
+const fetchSize = 1000;
+const shortDate = (value: string) => {
+    const date = parseISO(value.slice(0, 10));
+    return Number.isFinite(date.getTime()) ? format(date, 'd MMM yyyy') : value;
+};
+const money = (amount?: number) => amount === undefined ? '—' : kes.format(amount);
 
+const columns = [
+    { key: 'bookings', title: 'Total bookings' },
+    { key: 'revenue', title: 'Total revenue' },
+    { key: 'average', title: 'Average booking value' },
+    { key: 'lastBooking', title: 'Last booking' },
+] as const;
+type SortKey = typeof columns[number]['key'];
+
+function useClientDirectory() {
+    const [attempt, setAttempt] = useState(0);
+    const [state, setState] = useState<{ attempt: number; directory?: ReturnType<typeof buildClientDirectory>; error?: boolean }>();
     useEffect(() => {
-        fetchClientsData();
-    }, []);
-
-    const fetchClientsData = async () => {
-        setLoading(true);
-        try {
-            const { data, error } = await supabase
-                .from('booking_vouchers')
-                .select('guest_name, guest_contact, quotation_price, created_at, status')
-                .order('created_at', { ascending: false });
-
-            if (error) throw error;
-
-            if (data) {
-                // Aggregate by guest_name
-                const clientMap: Record<string, any> = {};
-                let runningRevenue = 0;
-
-                data.forEach(item => {
-                    if (item.status === 'cancelled') return;
-                    
-                    const name = item.guest_name;
-                    if (!name) return;
-
-                    if (!clientMap[name]) {
-                        clientMap[name] = {
-                            id: name,
-                            name: name,
-                            contact: item.guest_contact,
-                            bookings: 0,
-                            revenue: 0,
-                            lastBooking: item.created_at
-                        };
+        let active = true;
+        async function load() {
+            try {
+                const rows: ClientBooking[] = [];
+                const columns = 'id, guest_name, guest_contact, quotation_price, created_at, status, property_name, reference_number, check_in_date, check_out_date';
+                let includeClientId = true;
+                for (let offset = 0; active; offset += fetchSize) {
+                    const fetchPage = (linked: boolean) => supabase.from('booking_vouchers')
+                        .select(linked ? `${columns}, client_id` : columns)
+                        .order('created_at', { ascending: false }).order('id').range(offset, offset + fetchSize - 1)
+                        .overrideTypes<ClientBooking[], { merge: false }>();
+                    let response = await fetchPage(includeClientId);
+                    if (offset === 0 && (response.error?.code === '42703' || response.error?.code === 'PGRST204')) {
+                        includeClientId = false;
+                        response = await fetchPage(false);
                     }
-
-                    clientMap[name].bookings += 1;
-                    const price = Number(item.quotation_price) || 0;
-                    clientMap[name].revenue += price;
-                    runningRevenue += price;
-
-                    if (new Date(item.created_at) > new Date(clientMap[name].lastBooking)) {
-                        clientMap[name].lastBooking = item.created_at;
-                    }
-                });
-
-                const processedStats = Object.values(clientMap)
-                    .sort((a: any, b: any) => b.bookings - a.bookings);
-                
-                setAllClients(processedStats);
-                setTotalRevenue(runningRevenue);
-                setClientStats(processedStats.slice(0, 10)); // Top 10 for charts
+                    const { data, error } = response;
+                    if (error) throw error;
+                    if (!active) return;
+                    rows.push(...(data ?? []));
+                    if (!data || data.length < fetchSize) break;
+                }
+                if (active) setState({ attempt, directory: buildClientDirectory(rows) });
+            } catch (error) {
+                if (!active) return;
+                console.error('Unable to load client report:', error);
+                setState({ attempt, error: true });
             }
-        } catch (err) {
-            console.error('Error fetching clients data:', err);
-        } finally {
-            setLoading(false);
         }
-    };
+        void load();
+        return () => { active = false; };
+    }, [attempt]);
+    const result = state?.attempt === attempt ? state : undefined;
+    return { ...result, loading: !result, retry: () => setAttempt(value => value + 1) };
+}
 
-    const filteredClients = allClients.filter(client => 
-        client.name?.toLowerCase().includes(searchTerm.toLowerCase()) || 
-        client.contact?.toLowerCase().includes(searchTerm.toLowerCase())
-    );
+function Initials({ name }: { name: string }) {
+    const parts = name.split(/\s+/);
+    const initials = [parts[0], parts.length > 1 ? parts[parts.length - 1] : ''].map(part => Array.from(part)[0] ?? '').join('').toUpperCase();
+    return <span aria-hidden="true" className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-gray-100 text-[10px] font-semibold text-gray-700">{initials}</span>;
+}
 
-    const totalPages = Math.max(1, Math.ceil(filteredClients.length / rowsPerPage));
-    const paginatedClients = filteredClients.slice((currentPage - 1) * rowsPerPage, currentPage * rowsPerPage);
+function Skeleton({ className }: { className?: string }) {
+    return <span aria-hidden="true" className={cn('block animate-pulse rounded bg-gray-100 motion-reduce:animate-none', className)} />;
+}
 
-    useEffect(() => {
-        setCurrentPage(1);
-    }, [searchTerm]);
-
-    const handleExport = () => {
-        if (!allClients.length) return;
-
-        const headers = ['Client Name', 'Contact', 'Total Bookings', 'Total Revenue', 'Last Booking'];
-        const rows = allClients.map(client => [
-            client.name,
-            client.contact || '',
-            client.bookings,
-            client.revenue,
-            format(new Date(client.lastBooking), 'yyyy-MM-dd')
-        ]);
-
-        const csvContent = [
-            headers.join(','),
-            ...rows.map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(','))
-        ].join('\n');
-
-        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const link = document.createElement('a');
-        const url = URL.createObjectURL(blob);
-        link.setAttribute('href', url);
-        link.setAttribute('download', `clients_report_${format(new Date(), 'yyyy-MM-dd')}.csv`);
-        link.style.visibility = 'hidden';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-    };
-
-    const COLORS = ['#FFC730', '#10b981', '#f59e0b', '#ef4444', '#6366f1', '#ec4899', '#8b5cf6'];
-
-    if (loading) return (
-        <div className="flex items-center justify-center h-[calc(100vh-100px)]">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-        </div>
-    );
-
+function ClientChart({ rows, metric, loading }: { rows: ClientRow[]; metric: 'bookings' | 'revenue'; loading: boolean }) {
+    const financial = metric === 'revenue';
+    const title = financial ? 'Top Clients by Revenue' : 'Top Clients by Bookings';
+    const entries = rows.flatMap(row => {
+        const value = row[metric];
+        return value === undefined ? [] : [{ id: row.id, name: row.name, value }];
+    }).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name)).slice(0, 10);
+    const min = Math.min(0, ...entries.map(row => row.value));
+    const max = Math.max(0, ...entries.map(row => row.value));
+    const span = max - min || 1;
+    const zero = -min / span * 100;
+    const axis = financial ? (value: number) => `KES ${compactNumber.format(value)}` : countFormat.format;
+    const ticks = min < 0 && max > 0 ? [min, 0, max]
+        : max === min ? [0]
+        : financial || max >= 2 ? [min, financial ? (min + max) / 2 : Math.round((min + max) / 2), max] : [min, max];
     return (
-        <div className="p-4 md:p-6 space-y-8 max-w-[1600px] mx-auto animate-fade-in">
-            {/* Header */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="flex items-center gap-4">
-                    <Link to="/reports" className="p-2 hover:bg-slate-100 rounded-full transition-colors">
-                        <ArrowLeft className="w-5 h-5 text-muted-foreground" />
-                    </Link>
-                    <div>
-                        <h1 className="text-3xl font-bold tracking-tight text-foreground">Top Clients</h1>
-                        <p className="text-muted-foreground mt-1">Analysis of your most frequent and valuable guests.</p>
-                    </div>
-                </div>
-                <div className="flex items-center gap-3">
-                    <button 
-                        onClick={handleExport}
-                        className="flex items-center gap-2 px-4 py-2 bg-white rounded-xl border shadow-sm text-sm font-medium hover:bg-slate-50 transition-colors"
-                    >
-                        <Download className="w-4 h-4" />
-                        Export Report
-                    </button>
-                </div>
-            </div>
-
-            {/* Top Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="bg-white p-6 rounded-[2rem] border shadow-sm flex flex-col justify-between">
-                    <div className="flex items-center gap-3 mb-4">
-                        <div className="p-2 bg-brand-50 rounded-xl">
-                            <Award className="w-5 h-5 text-brand-600" />
-                        </div>
-                        <h3 className="font-semibold text-slate-600">Top Guest</h3>
-                    </div>
-                    <div className="flex items-baseline gap-2">
-                        <span className="text-2xl font-bold uppercase truncate max-w-[200px]">{allClients[0]?.name || 'N/A'}</span>
-                        <span className="text-xs font-bold text-brand-600 bg-brand-50 px-2 py-1 rounded-lg">
-                            {allClients[0]?.bookings || 0} Bookings
-                        </span>
-                    </div>
-                </div>
-
-                <div className="bg-white p-6 rounded-[2rem] border shadow-sm flex flex-col justify-between">
-                    <div className="flex items-center gap-3 mb-4">
-                        <div className="p-2 bg-emerald-50 rounded-xl">
-                            <DollarSign className="w-5 h-5 text-emerald-600" />
-                        </div>
-                        <h3 className="font-semibold text-slate-600">Avg. Revenue / Client</h3>
-                    </div>
-                    <div>
-                        <span className="text-2xl font-bold text-slate-900">
-                            KES {(totalRevenue / (allClients.length || 1)).toLocaleString(undefined, { maximumFractionDigits: 0 })}
-                        </span>
-                        <p className="text-xs text-muted-foreground mt-1">Based on {allClients.length} unique clients</p>
-                    </div>
-                </div>
-
-                <div className="bg-white p-6 rounded-[2rem] border shadow-sm flex flex-col justify-between">
-                    <div className="flex items-center gap-3 mb-4">
-                        <div className="p-2 bg-amber-50 rounded-xl">
-                            <Activity className="w-5 h-5 text-amber-600" />
-                        </div>
-                        <h3 className="font-semibold text-slate-600">Active Bookers</h3>
-                    </div>
-                    <div>
-                        <span className="text-2xl font-bold text-slate-900">
-                            {allClients.filter(c => new Date(c.lastBooking) > subMonths(new Date(), 3)).length}
-                        </span>
-                        <p className="text-xs text-muted-foreground mt-1">Clients who booked in the last 90 days</p>
-                    </div>
-                </div>
-            </div>
-
-            {/* Charts Section */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="bg-white p-8 rounded-[2.5rem] border shadow-sm">
-                    <h3 className="text-xl font-bold mb-6 text-foreground">Top 10 Clients (by Bookings)</h3>
-                    <div className="h-[400px]">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={clientStats} layout="vertical" margin={{ left: 60, right: 30 }}>
-                                <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="#f1f5f9" />
-                                <XAxis type="number" hide />
-                                <YAxis 
-                                    dataKey="name" 
-                                    type="category" 
-                                    axisLine={false} 
-                                    tickLine={false}
-                                    tick={{ fill: '#64748b', fontSize: 10, fontWeight: 500 }}
-                                />
-                                <Tooltip 
-                                    cursor={{ fill: '#f8fafc' }}
-                                    contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)' }}
-                                />
-                                <Bar dataKey="bookings" radius={[0, 8, 8, 0]} barSize={20}>
-                                    {clientStats.map((_, index) => (
-                                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                                    ))}
-                                </Bar>
-                            </BarChart>
-                        </ResponsiveContainer>
-                    </div>
-                </div>
-
-                <div className="bg-white p-8 rounded-[2.5rem] border shadow-sm">
-                    <h3 className="text-xl font-bold mb-6 text-foreground">Top 10 Clients (by Revenue)</h3>
-                    <div className="h-[400px]">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={[...clientStats].sort((a,b) => b.revenue - a.revenue)} layout="vertical" margin={{ left: 60, right: 30 }}>
-                                <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="#f1f5f9" />
-                                <XAxis type="number" hide />
-                                <YAxis 
-                                    dataKey="name" 
-                                    type="category" 
-                                    axisLine={false} 
-                                    tickLine={false}
-                                    tick={{ fill: '#64748b', fontSize: 10, fontWeight: 500 }}
-                                />
-                                <Tooltip 
-                                    cursor={{ fill: '#f8fafc' }}
-                                    formatter={(value: any) => `KES ${Number(value).toLocaleString()}`}
-                                    contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)' }}
-                                />
-                                <Bar dataKey="revenue" radius={[0, 8, 8, 0]} barSize={20} fill="#10b981" />
-                            </BarChart>
-                        </ResponsiveContainer>
-                    </div>
-                </div>
-            </div>
-
-            {/* List Section */}
-            <div className="bg-white rounded-[2.5rem] border shadow-sm overflow-hidden flex flex-col">
-                <div className="p-8 pb-4">
-                    <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6 mb-8">
-                        <div>
-                            <h3 className="text-2xl font-bold text-foreground">Loyal Client Directory</h3>
-                            <p className="text-sm text-muted-foreground mt-1">
-                                Comprehensive list of all guests and their booking history.
-                            </p>
-                        </div>
-                        
-                        <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto">
-                            <div className="flex items-center gap-2 bg-slate-50 p-2.5 rounded-xl border w-full md:w-64 focus-within:ring-2 focus-within:ring-brand-500/20 transition-all">
-                                <Search className="w-4 h-4 text-muted-foreground ml-1" />
-                                <input 
-                                    type="text" 
-                                    placeholder="Search clients..." 
-                                    value={searchTerm}
-                                    onChange={(e) => setSearchTerm(e.target.value)}
-                                    className="bg-transparent border-none text-sm focus:ring-0 w-full"
-                                />
+        <section aria-label={title} className={cn(card, 'p-3.5')}>
+            <h2 className="mb-3 text-[15px] font-semibold text-gray-950">{title}</h2>
+            {loading ? <Skeleton className="h-[294px] w-full" /> : entries.length ? (
+                <div aria-label={title} role="region" tabIndex={0} className="overflow-x-auto pb-1">
+                    <div className="min-w-[355px]">
+                        <ol className="space-y-1">
+                            {entries.map((entry, index) => {
+                                const position = (entry.value - min) / span * 100;
+                                const label = financial ? money(entry.value) : countFormat.format(entry.value);
+                                return <li key={entry.id} tabIndex={0}
+                                    className="group relative grid min-h-6 grid-cols-[minmax(0,1.15fr)_minmax(0,1.8fr)_7.5rem] items-center gap-2 rounded px-1 text-xs hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700">
+                                    <span className="truncate font-medium text-gray-800">{entry.name}</span>
+                                    <span aria-hidden="true" className="relative block h-6">
+                                        {ticks.map(tick => <span key={tick} className="absolute inset-y-0 border-l border-gray-100" style={{ left: `${(tick - min) / span * 100}%` }} />)}
+                                        <span className={cn('absolute top-1/2 h-2 -translate-y-1/2 rounded-sm', financial ? 'bg-emerald-600/75' : 'bg-brand-500')}
+                                            style={{ left: `${Math.min(position, zero)}%`, width: `${Math.abs(position - zero)}%` }} />
+                                    </span>
+                                    <span className="whitespace-nowrap text-right tabular-nums text-gray-700">{label}</span>
+                                    <span aria-hidden="true" className={cn('pointer-events-none absolute left-1 z-10 hidden max-w-[95%] rounded-md border border-gray-200 bg-white px-2 py-1.5 text-gray-700 group-hover:block group-focus-visible:block',
+                                        index === 0 ? 'top-full' : 'bottom-full')}>
+                                        {entry.name} · {label}
+                                    </span>
+                                </li>;
+                            })}
+                        </ol>
+                        <div aria-hidden="true" className="grid grid-cols-[minmax(0,1.15fr)_minmax(0,1.8fr)_7.5rem] gap-2 px-1">
+                            <div className="col-start-2 relative mt-1 h-4 border-t border-gray-200 text-[10px] tabular-nums text-gray-600">
+                                {ticks.map((tick, index) => <span key={tick} className={cn('absolute top-0.5 whitespace-nowrap', index === 0 ? 'translate-x-0' : index === ticks.length - 1 ? '-translate-x-full' : '-translate-x-1/2')}
+                                    style={{ left: `${(tick - min) / span * 100}%` }}>{axis(tick)}</span>)}
                             </div>
                         </div>
                     </div>
                 </div>
+            ) : <p className="grid min-h-28 place-items-center text-center text-sm text-gray-600">{financial ? 'No recorded client revenue in this period.' : 'No identified clients in this period.'}</p>}
+        </section>
+    );
+}
 
-                <div className="overflow-x-auto px-8">
-                    <table className="w-full text-left border-collapse">
-                        <thead>
-                            <tr className="border-b text-xs uppercase tracking-wider text-muted-foreground font-bold">
-                                <th className="pb-4 pt-2">Client / Guest</th>
-                                <th className="pb-4 pt-2 text-center">Total Bookings</th>
-                                <th className="pb-4 pt-2">Total Revenue</th>
-                                <th className="pb-4 pt-2">Last Booking</th>
-                                <th className="pb-4 pt-2 text-right">Loyalty Status</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y">
-                            {paginatedClients.map((client) => (
-                                <tr key={client.name} className="group hover:bg-slate-50/50 transition-all duration-200">
-                                    <td className="py-5">
-                                        <div className="flex items-center gap-4">
-                                            <div className="w-11 h-11 rounded-2xl bg-slate-100 flex items-center justify-center group-hover:bg-white group-hover:shadow-sm transition-all duration-200">
-                                                <User className="w-5 h-5 text-slate-500" />
-                                            </div>
-                                            <div>
-                                                <p className="font-bold text-slate-900 group-hover:text-brand-600 transition-colors uppercase">{client.name}</p>
-                                                {client.contact && (
-                                                    <span className="flex items-center gap-1.5 text-xs text-muted-foreground mt-0.5">
-                                                        <Phone className="w-3 h-3" />
-                                                        {client.contact}
-                                                    </span>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td className="py-5 text-center">
-                                        <span className="px-3 py-1 bg-brand-50 text-brand-700 text-sm font-bold rounded-lg border border-brand-100 shadow-sm">
-                                            {client.bookings}
-                                        </span>
-                                    </td>
-                                    <td className="py-5">
-                                        <p className="text-sm font-bold text-slate-700">KES {client.revenue.toLocaleString()}</p>
-                                    </td>
-                                    <td className="py-5">
-                                        <div className="flex items-center gap-2.5 text-sm text-slate-500 font-bold">
-                                            <Calendar className="w-4 h-4 text-brand-400" />
-                                            {format(new Date(client.lastBooking), 'd MMM yyyy')}
-                                        </div>
-                                    </td>
-                                    <td className="py-5 text-right">
-                                        <span className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest shadow-sm border ${
-                                            client.bookings >= 5 ? 'bg-amber-50 text-amber-700 border-amber-100' : 
-                                            client.bookings >= 3 ? 'bg-emerald-50 text-emerald-700 border-emerald-100' :
-                                            'bg-slate-50 text-slate-700 border-slate-100'
-                                        }`}>
-                                            {client.bookings >= 5 ? 'Platinum' : client.bookings >= 3 ? 'Frequent' : 'Regular'}
-                                        </span>
-                                    </td>
-                                </tr>
-                            ))}
-                            {paginatedClients.length === 0 && (
-                                <tr>
-                                    <td colSpan={5} className="py-20 text-center">
-                                        <div className="flex flex-col items-center gap-3 opacity-40">
-                                            <Users className="w-12 h-12" />
-                                            <p className="text-lg font-bold">No clients found</p>
-                                        </div>
-                                    </td>
-                                </tr>
-                            )}
-                        </tbody>
-                    </table>
+function Filter({ label, value, onChange, children }: { label: string; value: string; onChange: (value: string) => void; children: ReactNode }) {
+    return <label><span className="sr-only">{label}</span>
+        <select value={value} onChange={event => onChange(event.target.value)} className={control}>{children}</select>
+    </label>;
+}
+
+export default function ClientsReport() {
+    const { directory, loading, error, retry } = useClientDirectory();
+    const [params] = useSearchParams();
+    const [selection, setSelection] = useState<DateSelection>(() => {
+        const from = params.get('from');
+        const to = params.get('to');
+        return validDashboardDate(from) && validDashboardDate(to) && from <= to
+            ? { period: 'custom', custom: { start: from, end: to } } : { period: 'all' };
+    });
+    const [search, setSearch] = useState('');
+    const [kind, setKind] = useState('');
+    const [activity, setActivity] = useState('');
+    const [sort, setSort] = useState<{ key: SortKey; order: 'ascending' | 'descending' }>({ key: 'bookings', order: 'descending' });
+    const [page, setPage] = useState(1);
+    const [selected, setSelected] = useState<ClientRow | null>(null);
+
+    const today = dashboardDate.format(new Date());
+    const range = selection.period === 'all' ? undefined : dashboardRanges(selection.period, new Date(), selection.custom).current;
+    const start = range?.start;
+    const end = range?.end;
+    const report = useMemo(() => directory ? clientReport(directory, today, start && end ? { start, end } : undefined) : undefined,
+        [directory, today, start, end]);
+    const matching = useMemo(() => {
+        const query = search.trim().toLowerCase();
+        return (report?.rows ?? []).filter(client => (
+            (!query || client.name.toLowerCase().includes(query) || client.contact.toLowerCase().includes(query)) &&
+            (!kind || client.isRepeat === (kind === 'repeat')) &&
+            (!activity || client.isActive === (activity === 'active'))
+        )).sort((a, b) => {
+            const left = a[sort.key];
+            const right = b[sort.key];
+            if (left === undefined || right === undefined) {
+                if (left !== right) return left === undefined ? 1 : -1;
+            } else if (left !== right) {
+                const order = typeof left === 'number' && typeof right === 'number' ? left - right : String(left).localeCompare(String(right));
+                return sort.order === 'ascending' ? order : -order;
+            }
+            return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+        });
+    }, [report, search, kind, activity, sort]);
+    const pages = Math.max(1, Math.ceil(matching.length / pageSize));
+    const safePage = Math.min(page, pages);
+    const offset = (safePage - 1) * pageSize;
+    const kpis = [
+        ['Total Clients', report && countFormat.format(report.rows.length), ''],
+        ['Average Revenue per Client', report && money(report.averageRevenue), ''],
+        ['Active Clients', report && countFormat.format(report.active), 'Rolling 90 days'],
+        ['Repeat Client Rate', report?.repeatRate === undefined ? '—' : percentage.format(report.repeatRate), ''],
+    ];
+
+    function exportReport() {
+        if (!matching.length || loading) return;
+        const csv = clientReportCsv(matching, range);
+        const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `clients_report_${range ? `${range.start}_to_${range.end}` : `all_time_${today}`}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function sortBy(key: SortKey, toggle: boolean) {
+        setSort(previous => ({ key, order: toggle && previous.key === key && previous.order === 'descending' ? 'ascending' : 'descending' }));
+        setPage(1);
+    }
+
+    return (
+        <div className="space-y-3 text-gray-900">
+            <header className="flex flex-wrap items-start justify-between gap-3 pb-1">
+                <div className="flex items-center gap-2">
+                    <Link to="/reports" aria-label="Back to reports" className={cn(control, 'grid h-8 w-8 place-items-center px-0 hover:bg-gray-100')}>
+                        <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+                    </Link>
+                    <h1 className="text-[27px] font-semibold leading-tight tracking-tight">Top Clients</h1>
+                </div>
+                <div className="flex flex-wrap items-start gap-2">
+                    <DashboardDateFilter selection={selection} current={range} allowAll onChange={next => {
+                        setSelection(next);
+                        setPage(1);
+                        setSelected(null);
+                    }} />
+                    <button type="button" disabled={loading || !matching.length} onClick={exportReport}
+                        className={cn(control, 'inline-flex items-center gap-1.5 font-medium hover:bg-gray-50 disabled:opacity-40')}>
+                        <Download aria-hidden="true" className="h-4 w-4" /> Export Report
+                    </button>
+                </div>
+            </header>
+
+            {error ? <div role="alert" className={cn(card, 'flex flex-wrap items-center justify-between gap-2 p-4 text-sm')}>
+                <p>Client data could not be loaded.</p>
+                <button type="button" className={control} onClick={retry}>Retry</button>
+            </div> : <div aria-busy={loading} className="space-y-3">
+                {loading && <p role="status" className="sr-only">Loading client report</p>}
+                <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    {kpis.map(([label, value, note]) => <div key={label} className={cn(card, 'min-h-24 p-3.5')}>
+                        <dt className="text-xs font-medium text-gray-600">{label}</dt>
+                        <dd className="mt-1 break-words text-xl font-semibold tabular-nums text-gray-950">
+                            {loading ? <Skeleton className="h-6 w-20" /> : value ?? '—'}
+                        </dd>
+                        {note && <dd className="mt-0.5 text-xs text-gray-600">{note}</dd>}
+                    </div>)}
+                </dl>
+                {!!report?.unlinked && <p className="text-xs text-gray-600">
+                    {countFormat.format(report.unlinked)} {report.unlinked === 1 ? 'booking is' : 'bookings are'} outside the client totals because the guest name or usable contact is missing.
+                </p>}
+
+                <div className="grid items-stretch gap-3 lg:grid-cols-2">
+                    <ClientChart rows={report?.rows ?? []} metric="bookings" loading={loading} />
+                    <ClientChart rows={report?.rows ?? []} metric="revenue" loading={loading} />
                 </div>
 
-                <div className="p-8 pt-4 border-t flex flex-col md:flex-row justify-between items-center gap-6 bg-slate-50/30 font-bold">
-                    <p className="text-sm text-muted-foreground order-2 md:order-1">
-                        Showing <span className="text-foreground">{filteredClients.length === 0 ? 0 : (currentPage - 1) * rowsPerPage + 1}</span> to <span className="text-foreground">{Math.min(currentPage * rowsPerPage, filteredClients.length)}</span> of <span className="text-foreground">{filteredClients.length}</span> clients
-                    </p>
-                    <div className="flex items-center gap-2 order-1 md:order-2">
-                        <button 
-                            onClick={() => setCurrentPage(p => Math.max(1, p-1))} 
-                            disabled={currentPage === 1} 
-                            className="p-2.5 bg-white border rounded-xl disabled:opacity-50 transition-all hover:bg-slate-50"
-                        >
-                            <ChevronLeft className="w-5 h-5" />
-                        </button>
-                        <div className="flex items-center gap-2 px-4 py-2 bg-white border rounded-xl text-sm font-bold">
-                            Page {currentPage} of {totalPages}
+                <section aria-label="Client performance" className={card}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                            <h2 className="text-[15px] font-semibold text-gray-950">Client performance</h2>
+                            <span aria-live="polite" className="text-xs text-gray-600">{loading ? 'Loading…' : `${countFormat.format(matching.length)} matching`}</span>
                         </div>
-                        <button 
-                            onClick={() => setCurrentPage(p => Math.min(totalPages, p+1))} 
-                            disabled={currentPage === totalPages} 
-                            className="p-2.5 bg-white border rounded-xl disabled:opacity-50 transition-all hover:bg-slate-50"
-                        >
-                            <ChevronRight className="w-5 h-5" />
-                        </button>
+                        <div className="flex flex-wrap gap-2">
+                            <label className="relative">
+                                <span className="sr-only">Search clients</span>
+                                <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-gray-500" />
+                                <input type="search" value={search} placeholder="Search clients..." className={cn(control, 'w-44 pl-8')}
+                                    onChange={event => { setSearch(event.target.value); setPage(1); }} />
+                            </label>
+                            <Filter label="Client type" value={kind} onChange={value => { setKind(value); setPage(1); }}>
+                                <option value="">All client types</option><option value="repeat">Repeat</option><option value="first">First-time</option>
+                            </Filter>
+                            <Filter label="Booking activity in the rolling 90 days" value={activity} onChange={value => { setActivity(value); setPage(1); }}>
+                                <option value="">All activity</option><option value="active">Active</option><option value="inactive">Inactive</option>
+                            </Filter>
+                            <Filter label="Sort by" value={sort.key} onChange={value => sortBy(value as SortKey, false)}>
+                                {columns.map(column => <option key={column.key} value={column.key}>{column.title}</option>)}
+                            </Filter>
+                        </div>
                     </div>
-                </div>
-            </div>
+                    <div role="region" aria-label="Client rankings table" tabIndex={0} className="overflow-x-auto border-t border-gray-200 [scrollbar-width:thin]">
+                        <table className="w-full min-w-[760px] border-collapse text-sm">
+                            <thead className="bg-gray-50 text-xs text-gray-600">
+                                <tr>
+                                    <th scope="col" className="py-2.5 pl-3 text-left font-medium">Rank</th>
+                                    <th scope="col" className="px-3 py-2.5 text-left font-medium">Client name</th>
+                                    {columns.map(column => <th key={column.key} scope="col" aria-sort={sort.key === column.key ? sort.order : 'none'}
+                                        className="px-3 py-2.5 text-right font-medium">
+                                        <button type="button" onClick={() => sortBy(column.key, true)}
+                                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-sm hover:text-gray-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700">
+                                            {column.title}
+                                            {sort.key === column.key && (sort.order === 'descending' ? <ArrowDown aria-hidden="true" className="h-3 w-3" /> : <ArrowUp aria-hidden="true" className="h-3 w-3" />)}
+                                        </button>
+                                    </th>)}
+                                    <th scope="col" className="px-3 py-2.5 text-right font-medium">Client type</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                                {loading ? Array.from({ length: 5 }, (_, index) => <tr key={index}><td colSpan={7} className="h-12 px-3"><Skeleton className="h-4 w-3/4" /></td></tr>)
+                                    : matching.length ? matching.slice(offset, offset + pageSize).map((client, index) => <tr key={client.id}
+                                        onClick={event => {
+                                            event.currentTarget.querySelector('button')?.focus();
+                                            setSelected(client);
+                                        }} className="h-12 cursor-pointer hover:bg-gray-50">
+                                        <td className="pl-3 text-xs tabular-nums text-gray-600">{String(offset + index + 1).padStart(2, '0')}</td>
+                                        <th scope="row" className="min-w-36 px-3 py-2 text-left font-medium">
+                                            <button type="button" onClick={event => { event.stopPropagation(); setSelected(client); }}
+                                                className="flex items-center gap-2 rounded-sm text-left text-gray-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700">
+                                                <Initials name={client.name} /> <span>{client.name}</span>
+                                            </button>
+                                        </th>
+                                        <td className="px-3 text-right tabular-nums">{countFormat.format(client.bookings)}</td>
+                                        <td className="whitespace-nowrap px-3 text-right tabular-nums">{money(client.revenue)}</td>
+                                        <td className="whitespace-nowrap px-3 text-right tabular-nums">{money(client.average)}</td>
+                                        <td className="whitespace-nowrap px-3 text-right text-xs tabular-nums text-gray-600">{shortDate(client.lastBooking)}</td>
+                                        <td className="whitespace-nowrap px-3 text-right text-xs font-medium text-gray-700">{client.isRepeat ? 'Repeat' : 'First-time'}</td>
+                                    </tr>) : <tr><td colSpan={7} className="p-8 text-center text-sm text-gray-600">
+                                        {search.trim() || kind || activity ? 'No clients match your filters.' : 'No identified clients in this period.'}
+                                    </td></tr>}
+                            </tbody>
+                        </table>
+                    </div>
+                    <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 p-3 text-xs text-gray-600">
+                        <span>{matching.length ? `${offset + 1}–${Math.min(offset + pageSize, matching.length)} of ${countFormat.format(matching.length)} clients` : '0 clients'}</span>
+                        <div className="flex items-center gap-2">
+                            <button type="button" aria-label="Previous page" disabled={safePage === 1 || loading} onClick={() => setPage(safePage - 1)}
+                                className={cn(control, 'grid h-8 w-8 place-items-center px-0 hover:bg-gray-50 disabled:opacity-40')}><ChevronLeft aria-hidden="true" className="h-4 w-4" /></button>
+                            <span className="tabular-nums">{safePage} / {pages}</span>
+                            <button type="button" aria-label="Next page" disabled={safePage === pages || loading} onClick={() => setPage(safePage + 1)}
+                                className={cn(control, 'grid h-8 w-8 place-items-center px-0 hover:bg-gray-50 disabled:opacity-40')}><ChevronRight aria-hidden="true" className="h-4 w-4" /></button>
+                        </div>
+                    </footer>
+                </section>
+            </div>}
+            <ClientBookingDrawer clientAnchorId={selected?.history[0]?.id} onClose={() => setSelected(null)} />
         </div>
     );
 }

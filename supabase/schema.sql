@@ -55,6 +55,7 @@ ON public.properties FOR ALL USING (
 
 -- BOOKING VOUCHERS
 CREATE TABLE public.booking_vouchers (
+  itinerary_details jsonb,
   id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
   reference_number TEXT UNIQUE NOT NULL, -- e.g. BV-1001
   consultant_id UUID REFERENCES public.profiles(id) NOT NULL,

@@ -14,7 +14,10 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-  RETURN QUERY SELECT * FROM booking_vouchers WHERE id = booking_id;
+  RETURN QUERY
+  SELECT (jsonb_populate_record(NULL::booking_vouchers, to_jsonb(booking) - 'itinerary_details' - 'client_id')).*
+  FROM booking_vouchers AS booking
+  WHERE booking.id = booking_id;
 END;
 $$;
 

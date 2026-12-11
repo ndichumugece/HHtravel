@@ -13,7 +13,7 @@ import { Button } from '../../components/ui/Button';
 import { AddPropertyModal } from '../../components/properties/AddPropertyModal';
 import { Input } from '../../components/ui/Input';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../../components/ui/Card';
-import { format } from 'date-fns';
+import { format, isValid, parseISO } from 'date-fns';
 import { Combobox } from '../../components/ui/Combobox';
 import { DatePicker } from '../../components/ui/DatePicker';
 import { TimePicker } from '../../components/ui/TimePicker';
@@ -103,7 +103,7 @@ export default function BookingForm() {
         { id: '1', room_type: '', bed_type: '', adults: 2, children: 0, child_ages: [] }
     ]);
 
-    const { register, handleSubmit, setValue, control } = useForm<Partial<BookingVoucher>>({
+    const { register, handleSubmit, setValue, control, formState: { dirtyFields } } = useForm<Partial<BookingVoucher>>({
         defaultValues: {
             status: 'issued',
             number_of_rooms: 1,
@@ -135,6 +135,10 @@ export default function BookingForm() {
             fetchFromQuotation(quotationId);
             generateReference();
         } else if (user) {
+            const checkIn = queryParams.get('checkIn');
+            if (checkIn && /^\d{4}-\d{2}-\d{2}$/.test(checkIn) && isValid(parseISO(checkIn))) {
+                setValue('check_in_date', checkIn);
+            }
             fetchUserProfile(user.id);
             generateReference();
         }
@@ -360,7 +364,14 @@ export default function BookingForm() {
             }
 
             // Remove joined fields and read-only fields that are not columns in the booking_vouchers table
-            const { profiles, ...sanitizedData } = payload;
+            const { profiles, client_id, ...sanitizedData } = payload;
+
+            const hasItinerary = Object.values(data.itinerary_details ?? {}).some(section =>
+                Object.values(section ?? {}).some(value => typeof value === 'string' && value.trim())
+            );
+            if (!hasItinerary && !dirtyFields.itinerary_details) {
+                delete sanitizedData.itinerary_details;
+            }
 
             // Sanitize numeric fields to prevent "invalid input syntax" errors
             if (payload.quotation_price === '' as any) {
@@ -405,8 +416,8 @@ export default function BookingForm() {
         // Add formatted dates
         if (formValues.check_in_date && formValues.check_out_date) {
             try {
-                const checkIn = new Date(formValues.check_in_date);
-                const checkOut = new Date(formValues.check_out_date);
+                const checkIn = parseISO(formValues.check_in_date);
+                const checkOut = parseISO(formValues.check_out_date);
 
                 // Format: 15th-16th January
                 const startDay = format(checkIn, 'do');
@@ -582,6 +593,7 @@ export default function BookingForm() {
                                 >
                                     <option value="">Select Nationality</option>
                                     <option value="Resident">Resident</option>
+                                    <option value="Kenyan Resident">Kenyan Resident</option>
                                     <option value="East Africa Resident">East Africa Resident</option>
                                     <option value="Non-resident">Non-resident</option>
                                 </select>
@@ -648,7 +660,7 @@ export default function BookingForm() {
                                 <div>
                                     <label className="text-sm font-medium leading-none">Check In</label>
                                     <DatePicker
-                                        value={formValues.check_in_date ? new Date(formValues.check_in_date) : undefined}
+                                        value={formValues.check_in_date ? parseISO(formValues.check_in_date) : undefined}
                                         onChange={(date) => setValue('check_in_date', format(date, 'yyyy-MM-dd'), { shouldDirty: true })}
                                         minDate={new Date()}
                                         placeholder="Select check-in date"
@@ -659,9 +671,9 @@ export default function BookingForm() {
                                 <div>
                                     <label className="text-sm font-medium leading-none">Check Out</label>
                                     <DatePicker
-                                        value={formValues.check_out_date ? new Date(formValues.check_out_date) : undefined}
+                                        value={formValues.check_out_date ? parseISO(formValues.check_out_date) : undefined}
                                         onChange={(date) => setValue('check_out_date', format(date, 'yyyy-MM-dd'), { shouldDirty: true })}
-                                        minDate={formValues.check_in_date ? new Date(formValues.check_in_date) : new Date()}
+                                        minDate={formValues.check_in_date ? parseISO(formValues.check_in_date) : new Date()}
                                         placeholder="Select check-out date"
                                         className="mt-2"
                                     />
@@ -831,7 +843,7 @@ export default function BookingForm() {
                         <CardContent className="space-y-8">
                             {/* Arrival Section */}
                             <div>
-                                <h3 className="text-sm font-semibold mb-4">Arrival Transfer</h3>
+                                <h3 className="text-sm font-semibold mb-4">Arrival travel</h3>
                                 <div className="grid gap-6 sm:grid-cols-2">
                                     <div className="sm:col-span-2">
                                         <label className="text-sm font-medium leading-none">Mode of Transport</label>
@@ -850,21 +862,13 @@ export default function BookingForm() {
                                     {formValues.mode_of_transport === 'Flying' && (
                                         <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-4">
                                             <div>
-                                                <label className="text-sm font-medium leading-none">Airline</label>
-                                                <select
-                                                    {...register('airline')}
-                                                    className="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 mt-2"
-                                                >
-                                                    <option value="">Select Airline</option>
-                                                    {AIRLINES.map(airline => (
-                                                        <option key={airline} value={airline}>{airline}</option>
-                                                    ))}
-                                                </select>
+                                                <label htmlFor="airline" className="text-sm font-medium leading-none">Airline</label>
+                                                <Input id="airline" {...register('airline')} list="booking-airlines" className="mt-2" />
                                             </div>
-                                            <div>
-                                                <label className="text-sm font-medium leading-none">Date</label>
+                                            <label className="block text-sm font-medium">
+                                                Arrival date
                                                 <Input type="date" {...register('flight_arrival_date')} className="mt-2" />
-                                            </div>
+                                            </label>
                                             <div>
                                                 <label className="text-sm font-medium leading-none">Estimate Arrival Time (EAT)</label>
                                                 <Controller
@@ -879,6 +883,30 @@ export default function BookingForm() {
                                                     )}
                                                 />
                                             </div>
+                                            <label className="block text-sm font-medium">
+                                                Flight number
+                                                <Input type="text" {...register('itinerary_details.outbound.flight_number')} className="mt-2" />
+                                            </label>
+                                            <label className="block text-sm font-medium">
+                                                Airline logo URL
+                                                <Input type="url" {...register('itinerary_details.outbound.airline_logo_url')} className="mt-2" />
+                                            </label>
+                                            <label className="block text-sm font-medium">
+                                                Departure airport
+                                                <Input type="text" {...register('itinerary_details.outbound.departure_airport')} className="mt-2" />
+                                            </label>
+                                            <label className="block text-sm font-medium">
+                                                Arrival airport
+                                                <Input type="text" {...register('itinerary_details.outbound.arrival_airport')} className="mt-2" />
+                                            </label>
+                                            <label className="block text-sm font-medium">
+                                                Departure date
+                                                <Input type="date" {...register('itinerary_details.outbound.other_date')} className="mt-2" />
+                                            </label>
+                                            <label className="block text-sm font-medium">
+                                                Departure time (local)
+                                                <Input type="time" {...register('itinerary_details.outbound.other_time')} className="mt-2" />
+                                            </label>
                                         </div>
                                     )}
 
@@ -938,7 +966,7 @@ export default function BookingForm() {
 
                             {/* Departure Section */}
                             <div>
-                                <h3 className="text-sm font-semibold mb-4">Departure Transfer</h3>
+                                <h3 className="text-sm font-semibold mb-4">Departure travel</h3>
                                 <div className="grid gap-6 sm:grid-cols-2">
                                     <div className="sm:col-span-2">
                                         <label className="text-sm font-medium leading-none">Mode of Transport</label>
@@ -957,25 +985,41 @@ export default function BookingForm() {
                                     {formValues.departure_mode_of_transport === 'Flying' && (
                                         <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-4">
                                             <div>
-                                                <label className="text-sm font-medium leading-none">Airline</label>
-                                                <select
-                                                    {...register('departure_airline')}
-                                                    className="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 mt-2"
-                                                >
-                                                    <option value="">Select Airline</option>
-                                                    {AIRLINES.map(airline => (
-                                                        <option key={airline} value={airline}>{airline}</option>
-                                                    ))}
-                                                </select>
+                                                <label htmlFor="departure_airline" className="text-sm font-medium leading-none">Airline</label>
+                                                <Input id="departure_airline" {...register('departure_airline')} list="booking-airlines" className="mt-2" />
                                             </div>
-                                            <div>
-                                                <label className="text-sm font-medium leading-none">Date</label>
+                                            <label className="block text-sm font-medium">
+                                                Departure date
                                                 <Input type="date" {...register('flight_departure_date')} className="mt-2" />
-                                            </div>
+                                            </label>
                                             <div>
-                                                <label className="text-sm font-medium leading-none">Estimate Departure Time (EDT)</label>
+                                                <label className="text-sm font-medium leading-none">Estimated departure time (local)</label>
                                                 <Input type="time" {...register('departure_time')} className="mt-2" />
                                             </div>
+                                            <label className="block text-sm font-medium">
+                                                Flight number
+                                                <Input type="text" {...register('itinerary_details.return.flight_number')} className="mt-2" />
+                                            </label>
+                                            <label className="block text-sm font-medium">
+                                                Airline logo URL
+                                                <Input type="url" {...register('itinerary_details.return.airline_logo_url')} className="mt-2" />
+                                            </label>
+                                            <label className="block text-sm font-medium">
+                                                Departure airport
+                                                <Input type="text" {...register('itinerary_details.return.departure_airport')} className="mt-2" />
+                                            </label>
+                                            <label className="block text-sm font-medium">
+                                                Arrival airport
+                                                <Input type="text" {...register('itinerary_details.return.arrival_airport')} className="mt-2" />
+                                            </label>
+                                            <label className="block text-sm font-medium">
+                                                Arrival date
+                                                <Input type="date" {...register('itinerary_details.return.other_date')} className="mt-2" />
+                                            </label>
+                                            <label className="block text-sm font-medium">
+                                                Arrival time (local)
+                                                <Input type="time" {...register('itinerary_details.return.other_time')} className="mt-2" />
+                                            </label>
                                         </div>
                                     )}
 
@@ -1012,6 +1056,33 @@ export default function BookingForm() {
                                     )}
                                 </div>
                             </div>
+
+                            <datalist id="booking-airlines">
+                                {AIRLINES.map(airline => <option key={airline} value={airline} />)}
+                            </datalist>
+
+                            {([
+                                ['arrival_transfer', 'Arrival ground transfer'],
+                                ['departure_transfer', 'Departure ground transfer'],
+                            ] as const).map(([direction, title]) => (
+                                <fieldset key={direction} className="mt-5 rounded-lg border border-input px-4 pb-4">
+                                    <legend className="px-1 text-sm font-semibold">{title}</legend>
+                                    <div className="grid gap-4 pt-2 sm:grid-cols-2">
+                                        {([
+                                            ['type', 'Transfer type', 'text'],
+                                            ['pickup_location', 'Pickup location', 'text'],
+                                            ['pickup_time', 'Pickup time (local)', 'time'],
+                                            ['destination', 'Destination', 'text'],
+                                            ['instructions', 'Instructions', 'text'],
+                                        ] as const).map(([name, label, type]) => (
+                                            <label key={name} className="block text-sm font-medium">
+                                                {label}
+                                                <Input type={type} {...register(`itinerary_details.${direction}.${name}`)} className="mt-2" />
+                                            </label>
+                                        ))}
+                                    </div>
+                                </fieldset>
+                            ))}
 
                             {/* Special Transport Note */}
                             <div className="mt-6">

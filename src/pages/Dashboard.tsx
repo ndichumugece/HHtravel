@@ -1,413 +1,302 @@
-import { useState } from 'react';
-import { Bar, ResponsiveContainer, Tooltip, ComposedChart, Line, XAxis } from 'recharts';
-import { useDashboardStats, type TimePeriod } from '../hooks/useDashboardStats';
-import { ArrowUpRight, Users, Activity, Calendar, Award } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, ClipboardList, FileClock, Users, Wallet, type LucideIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { format } from 'date-fns';
 import { useAuth } from '../context/AuthContext';
+import { useDashboardStats } from '../hooks/useDashboardStats';
+import { countFormat, dashboardRanges, kes, percentage, rangeLabel, type DateRange, type summarizeDashboard } from '../lib/dashboardMetrics';
+import { cn } from '../lib/utils';
+import { DashboardDateFilter, type DateSelection } from '../components/dashboard/DashboardDateFilter';
 
-export default function Dashboard() {
-    const [period, setPeriod] = useState<TimePeriod>('year');
-    const stats = useDashboardStats(period);
-    const { profile } = useAuth();
+const card = 'min-w-0 rounded-[10px] border border-gray-200 bg-white';
+const linkStyle = 'shrink-0 text-xs font-medium text-brand-800 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700';
+const inputStyle = 'h-9 min-w-0 rounded-md border border-gray-200 bg-white px-2.5 text-sm font-medium text-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700';
+const compactMoney = new Intl.NumberFormat('en-KE', { notation: 'compact', maximumFractionDigits: 1 });
+const growthFormat = new Intl.NumberFormat('en-KE', { style: 'percent', maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 
-    if (stats.loading) return (
-        <div className="flex items-center justify-center h-[calc(100vh-100px)]">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+function Section({ title, action, children, className }: { title: string; action?: ReactNode; children: ReactNode; className?: string }) {
+    const id = useId();
+    return (
+        <section aria-labelledby={id} className={cn(card, 'p-4', className)}>
+            <div className="mb-3 flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                <h2 id={id} className="text-[15px] font-semibold leading-5 text-gray-950">{title}</h2>
+                {action}
+            </div>
+            {children}
+        </section>
+    );
+}
+
+function Empty({ children }: { children: ReactNode }) {
+    return <p className="grid min-h-24 place-items-center px-2 py-4 text-center text-sm text-gray-600">{children}</p>;
+}
+
+function Skeleton({ className }: { className?: string }) {
+    return <span aria-hidden="true" className={cn('block animate-pulse rounded bg-gray-100 motion-reduce:animate-none', className)} />;
+}
+
+function Metric({ label, icon: Icon, value, comparison, action, loading, attention }: {
+    label: string;
+    icon: LucideIcon;
+    value?: string;
+    comparison?: ReactNode;
+    action?: ReactNode;
+    loading: boolean;
+    attention?: boolean;
+}) {
+    return (
+        <div className={cn(card, 'flex min-h-28 flex-col p-3.5 sm:p-4')}>
+            <div className="flex items-start justify-between gap-2">
+                <h2 className="text-xs font-medium text-gray-600">{label}</h2>
+                <Icon aria-hidden="true" className={cn('h-[17px] w-[17px] shrink-0', attention ? 'text-amber-700' : 'text-gray-500')} />
+            </div>
+            {loading ? <Skeleton className="mt-2 h-7 w-3/4" /> : (
+                <p className={cn('mt-1.5 break-words text-2xl font-semibold leading-7 tracking-tight tabular-nums', attention ? 'text-amber-800' : 'text-gray-950')}>{value ?? '—'}</p>
+            )}
+            <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 pt-2 text-xs text-gray-600">
+                {loading ? <Skeleton className="h-3 w-24" /> : <>{comparison}{action}</>}
+            </div>
         </div>
     );
+}
 
-    const periodLabel = period === 'week' ? 'week' : period === 'month' ? 'month' : 'year';
-
+function Growth({ value, previous, baseline, range }: { value: number; previous: number; baseline: boolean; range: DateRange }) {
+    if (!baseline || previous <= 0) return <span>{baseline ? 'No positive baseline' : 'No prior-period data'}</span>;
+    const change = (value - previous) / previous;
+    const Icon = change > 0 ? ArrowUpRight : ArrowDownRight;
     return (
-        <div className="p-4 md:p-6 space-y-6 max-w-[1600px] mx-auto animate-fade-in">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-2">
-                <div>
-                    <h1 className="text-3xl font-bold tracking-tight text-foreground">
-                        Hello, {profile?.full_name?.split(' ')[0] || 'Travel Agent'}
-                    </h1>
-                    <p className="text-muted-foreground mt-1">Overview of your travel business performance.</p>
-                </div>
-                <div className="flex items-center gap-4">
-                    <span className="text-sm font-medium text-muted-foreground">{format(new Date(), 'd MMM, yyyy')}</span>
-                    <div className="p-2 bg-white dark:bg-card rounded-full shadow-sm border">
-                        <Calendar className="w-5 h-5 text-foreground" />
-                    </div>
-                </div>
+        <>
+            <span className={cn('inline-flex items-center gap-0.5 font-medium tabular-nums',
+                change > 0 ? 'text-emerald-700' : change < 0 ? 'text-rose-700' : 'text-gray-600')}>
+                {change !== 0 && <Icon aria-hidden="true" className="h-3.5 w-3.5" />}
+                {growthFormat.format(change)}
+            </span>
+            <span title={rangeLabel(range)}>vs prior period</span>
+        </>
+    );
+}
+
+function Bar({ ratio, accent = false }: { ratio: number; accent?: boolean }) {
+    return <span aria-hidden="true" className="block h-1.5 overflow-hidden rounded-full bg-gray-100">
+        <span className={cn('block h-full rounded-full', accent ? 'bg-brand-500' : 'bg-gray-400')}
+            style={{ width: `${Math.max(0, Math.min(ratio * 100, 100))}%` }} />
+    </span>;
+}
+
+type DashboardSummary = ReturnType<typeof summarizeDashboard>;
+type ChartMetric = 'count' | 'revenue';
+
+function Performance({ data, loading, metric, onMetric }: {
+    data?: DashboardSummary;
+    loading: boolean;
+    metric: ChartMetric;
+    onMetric: (metric: ChartMetric) => void;
+}) {
+    const gradient = useId();
+    const revenue = metric === 'revenue';
+    const points = data?.chart ?? [];
+    return (
+        <Section title="Booking performance" className="xl:col-span-2" action={
+            <div role="group" aria-label="Performance metric" className="flex rounded-md border border-gray-200 p-0.5">
+                {(['count', 'revenue'] as const).map(option => (
+                    <button key={option} type="button" aria-pressed={metric === option} onClick={() => onMetric(option)}
+                        className={cn('rounded px-2.5 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700',
+                            metric === option && 'bg-gray-100 text-gray-950')}>
+                        {option === 'count' ? 'Bookings' : 'Revenue'}
+                    </button>
+                ))}
             </div>
+        }>
+            <div className="h-[244px] min-w-0">
+                {loading ? <Skeleton className="h-full w-full" /> : !data?.totals.count || (revenue && !data.totals.hasRevenue) ? (
+                    <Empty>{revenue ? 'No recorded revenue in this period.' : 'No bookings in this period.'}</Empty>
+                ) : (
+                    <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                        <AreaChart data={points} margin={{ top: 8, right: 10, bottom: 2, left: 0 }} accessibilityLayer>
+                            <defs>
+                                <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0%" stopColor="#ffc730" stopOpacity={0.25} />
+                                    <stop offset="100%" stopColor="#ffc730" stopOpacity={0.02} />
+                                </linearGradient>
+                            </defs>
+                            <CartesianGrid vertical={false} stroke="#e5e7eb" strokeDasharray="3 3" />
+                            <XAxis dataKey="key" tickFormatter={key => points.find(point => point.key === key)?.axisLabel ?? key}
+                                tick={{ fill: '#4b5563', fontSize: 11 }} tickMargin={8} minTickGap={22} axisLine={false} tickLine={false} />
+                            <YAxis width={revenue ? 75 : 38} allowDecimals={revenue} tick={{ fill: '#4b5563', fontSize: 11 }}
+                                tickFormatter={value => revenue ? `KES ${compactMoney.format(value)}` : countFormat.format(value)}
+                                axisLine={false} tickLine={false} />
+                            <Tooltip cursor={{ stroke: '#d1d5db', strokeDasharray: '3 3' }} content={({ active, payload }) => {
+                                const point = payload?.[0]?.payload as DashboardSummary['chart'][number] | undefined;
+                                if (!active || !point) return null;
+                                return <div className="rounded-md border border-gray-200 bg-white px-3 py-2 text-xs text-gray-700">
+                                    <p className="font-medium text-gray-950">{point.label}</p>
+                                    <p className="mt-1">{revenue ? kes.format(point.revenue) : `${countFormat.format(point.count)} bookings`}</p>
+                                </div>;
+                            }} />
+                            <Area type="linear" dataKey={metric} name={revenue ? 'Revenue' : 'Bookings'} stroke="#b38b21" strokeWidth={2}
+                                fill={`url(#${gradient})`} dot={points.length === 1 ? { r: 3, fill: '#b38b21' } : false}
+                                activeDot={{ r: 4, fill: '#b38b21', stroke: '#fff', strokeWidth: 2 }} isAnimationActive={false} />
+                        </AreaChart>
+                    </ResponsiveContainer>
+                )}
+            </div>
+        </Section>
+    );
+}
 
-            {/* Bento Grid Layout */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-                {/* Left Column (Main Stats) */}
-                <div className="lg:col-span-2 space-y-6">
-                    {/* Redesigned Total Bookings Card (Income Tracker Style) */}
-                    <div className="glass-card rounded-[2.5rem] p-8 min-h-[380px] flex flex-col justify-between">
-                        <div className="flex flex-col sm:flex-row justify-between items-start gap-4 mb-6">
-                            <div className="flex items-center gap-4">
-                                <div className="p-3 bg-slate-100 dark:bg-slate-800 rounded-2xl">
-                                    <Activity className="w-6 h-6 text-slate-600 dark:text-slate-300" />
-                                </div>
-                                <div>
-                                    <h3 className="text-2xl font-medium text-foreground">Total Bookings</h3>
-                                    <p className="text-sm text-muted-foreground">Track volume over this {periodLabel}</p>
-                                </div>
+function LeadSources({ data, loading }: { data?: DashboardSummary; loading: boolean }) {
+    return (
+        <Section title="Lead sources" action={data && <span className="text-xs font-medium tabular-nums text-gray-600">{countFormat.format(data.leadTotal)} total</span>}>
+            {loading ? <Skeleton className="h-56 w-full" /> : !data?.leadSources.length ? <Empty>No booking-linked leads in this period.</Empty> : (
+                <ul className="max-h-[244px] space-y-3 overflow-y-auto pr-1 [scrollbar-width:thin]">
+                    {data.leadSources.map(source => {
+                        const ratio = source.count / data.leadTotal;
+                        return <li key={source.name}>
+                            <div className="mb-1.5 flex items-start justify-between gap-2 text-xs">
+                                <span className="break-words font-medium text-gray-800">{source.name}</span>
+                                <span className="shrink-0 tabular-nums text-gray-600">{countFormat.format(source.count)} · {percentage.format(ratio)}</span>
                             </div>
-                            
-                            <div className="flex bg-slate-100/80 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200 dark:border-slate-700/50">
-                                {(['week', 'month', 'year'] as TimePeriod[]).map((p) => (
-                                    <button
-                                        key={p}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            setPeriod(p);
-                                        }}
-                                        className={`px-3 py-1.5 rounded-lg text-[10px] font-bold transition-all duration-200 ${
-                                            period === p 
-                                            ? 'bg-white dark:bg-slate-700 shadow-sm text-primary' 
-                                            : 'text-muted-foreground hover:text-foreground'
-                                        }`}
-                                    >
-                                        {p.toUpperCase()}
-                                    </button>
+                            <Bar ratio={ratio} />
+                        </li>;
+                    })}
+                </ul>
+            )}
+        </Section>
+    );
+}
+
+function Consultants({ data, loading }: { data?: DashboardSummary; loading: boolean }) {
+    const [sort, setSort] = useState<{ key: 'count' | 'revenue'; order: 'ascending' | 'descending' }>({ key: 'revenue', order: 'descending' });
+    const consultants = [...(data?.consultants ?? [])].sort((a, b) =>
+        (sort.order === 'ascending' ? a[sort.key] - b[sort.key] : b[sort.key] - a[sort.key]) || a.name.localeCompare(b.name));
+    const leader = data?.consultants[0];
+    return (
+        <Section title="Consultant sales performance" className="xl:col-span-2" action={
+            data && <span className="text-xs text-gray-600">{countFormat.format(data.totalConsultants)} {data.totalConsultants === 1 ? 'consultant' : 'consultants'}</span>
+        }>
+            {loading ? <Skeleton className="h-44 w-full" /> : !consultants.length ? <Empty>No consultant bookings in this period.</Empty> : (
+                <div className="overflow-x-auto">
+                    <table className="w-full min-w-[500px] border-collapse text-sm">
+                        <thead className="border-y border-gray-200 text-xs text-gray-600">
+                            <tr>
+                                <th scope="col" className="py-2 pl-2 text-left font-medium">Rank</th>
+                                <th scope="col" className="px-2 py-2 text-left font-medium">Consultant</th>
+                                {(['count', 'revenue'] as const).map(key => (
+                                    <th key={key} scope="col" aria-sort={sort.key === key ? sort.order : 'none'} className="px-2 py-2 text-right font-medium">
+                                        <button type="button" onClick={() => setSort(previous => ({
+                                            key, order: previous.key === key && previous.order === 'descending' ? 'ascending' : 'descending',
+                                        }))} className="inline-flex items-center gap-1 whitespace-nowrap rounded-sm hover:text-gray-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700">
+                                            {key === 'count' ? 'Bookings' : 'Revenue'}
+                                            {sort.key === key && (sort.order === 'ascending' ? <ArrowUp aria-hidden="true" className="h-3 w-3" /> : <ArrowDown aria-hidden="true" className="h-3 w-3" />)}
+                                        </button>
+                                    </th>
                                 ))}
-                            </div>
-                        </div>
-
-                        <div className="flex flex-col md:flex-row gap-8 items-end h-full">
-                            <div className="md:w-1/3 space-y-2 mb-4 md:mb-0 pb-4">
-                                <h2 className="text-5xl font-medium tracking-tighter text-foreground">
-                                    {stats.comparisonBookings > 0
-                                        ? `${((stats.totalBookings - stats.comparisonBookings) / stats.comparisonBookings * 100) > 0 ? '+' : ''}${Math.round(((stats.totalBookings - stats.comparisonBookings) / stats.comparisonBookings) * 100)}%`
-                                        : `+${stats.totalBookings > 0 ? '100' : '0'}%`
-                                    }
-                                </h2>
-                                <p className="text-sm text-muted-foreground leading-tight">
-                                    This {periodLabel}'s bookings are {stats.totalBookings >= stats.comparisonBookings ? 'higher' : 'lower'} than last {periodLabel}'s.
-                                </p>
-                            </div>
-
-                            <div className="flex-1 h-64 w-full">
-                                <ResponsiveContainer width="100%" height="100%">
-                                    <ComposedChart data={stats.chartData} margin={{ top: 20, right: 10, bottom: 20, left: 10 }}>
-                                        <XAxis
-                                            dataKey="name"
-                                            axisLine={false}
-                                            tickLine={false}
-                                            tick={({ x, y, payload }) => {
-                                                const currentLabel = period === 'year' ? format(new Date(), 'MMM') : 
-                                                                    period === 'month' ? format(new Date(), 'd') :
-                                                                    format(new Date(), 'EEE');
-                                                const isCurrent = payload.value === currentLabel;
-                                                return (
-                                                    <g transform={`translate(${x},${y})`}>
-                                                        {isCurrent && (
-                                                            <rect
-                                                                x={-14}
-                                                                y={8}
-                                                                width={28}
-                                                                height={28}
-                                                                rx={14}
-                                                                fill="#1e293b"
-                                                                className="dark:fill-slate-100"
-                                                            />
-                                                        )}
-                                                        <text
-                                                            x={0}
-                                                            y={27}
-                                                            textAnchor="middle"
-                                                            fill={isCurrent ? "#ffffff" : "#94a3b8"}
-                                                            fontSize={10}
-                                                            fontWeight={isCurrent ? "600" : "400"}
-                                                            className={isCurrent ? "dark:fill-slate-900" : ""}
-                                                        >
-                                                            {payload.value}
-                                                        </text>
-                                                    </g>
-                                                );
-                                            }}
-                                            interval={period === 'month' ? 4 : 0}
-                                        />
-                                        <Tooltip
-                                            cursor={{ fill: 'transparent', stroke: 'transparent' }}
-                                            content={({ active, payload }) => {
-                                                if (active && payload && payload.length) {
-                                                    return (
-                                                        <div className="bg-slate-900 text-white text-xs rounded-lg py-2 px-3 shadow-xl border border-slate-700">
-                                                            <p className="font-semibold mb-1">{payload[0].payload.name}</p>
-                                                            <p>Bookings: {payload[0].value}</p>
-                                                        </div>
-                                                    );
-                                                }
-                                                return null;
-                                            }}
-                                        />
-                                        <Bar dataKey="count" barSize={2} fill="#cbd5e1" radius={[10, 10, 0, 0]} activeBar={false} />
-                                        <Line
-                                            type="monotone"
-                                            dataKey="count"
-                                            stroke="#10b981"
-                                            strokeWidth={2}
-                                            dot={(props) => {
-                                                const { cx, cy, payload } = props;
-                                                const currentLabel = period === 'year' ? format(new Date(), 'MMM') : 
-                                                                    period === 'month' ? format(new Date(), 'd') :
-                                                                    format(new Date(), 'EEE');
-                                                const isCurrent = payload.name === currentLabel;
-                                                return (
-                                                    <circle
-                                                        cx={cx}
-                                                        cy={cy}
-                                                        r={isCurrent ? 5 : 3}
-                                                        fill={isCurrent ? "#10b981" : "#64748b"}
-                                                        strokeWidth={0}
-                                                    />
-                                                );
-                                            }}
-                                            activeDot={{ r: 6, fill: '#10b981' }}
-                                        />
-                                    </ComposedChart>
-                                </ResponsiveContainer>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Green Revenue Card + Stats */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        {/* Revenue Card (Redesigned) */}
-                        <div className="glass-card rounded-[2.5rem] p-8 min-h-[280px] flex flex-col justify-between relative overflow-hidden">
-                            <div className="relative z-10 flex flex-col h-full justify-between">
-                                <div>
-                                    <div className="flex items-center gap-2 mb-1">
-                                        <h3 className="text-lg font-bold text-foreground">Total Revenue</h3>
-                                        <div className="group relative">
-                                            <div className="w-5 h-5 rounded-full border border-slate-300 dark:border-slate-600 flex items-center justify-center text-xs text-slate-400 cursor-help">?</div>
-                                            <div className="absolute left-0 bottom-full mb-2 hidden group-hover:block w-48 p-2 bg-slate-800 text-white text-xs rounded-lg z-50">
-                                                Total revenue from issued bookings.
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <h2 className="text-2xl font-bold tracking-tighter text-foreground mt-2">
-                                        KES {stats.totalRevenue.toLocaleString()}
-                                    </h2>
-                                </div>
-
-                                <div className="flex items-center mt-4">
-                                    <div className="flex items-center gap-1 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 px-3 py-1.5 rounded-xl text-sm font-semibold">
-                                        <ArrowUpRight className="w-4 h-4" />
-                                        <span>
-                                            {stats.comparisonRevenue > 0
-                                                ? `${Math.round(((stats.totalRevenue - stats.comparisonRevenue) / stats.comparisonRevenue) * 100)}%`
-                                                : '100%'}
-                                        </span>
-                                    </div>
-                                    <span className="text-muted-foreground ml-3 text-sm font-medium">vs last {periodLabel}</span>
-                                </div>
-                            </div>
-                        </div>
-
-
-                        {/* Pending Quotations Stat */}
-                        <div className="glass-card rounded-[2.5rem] p-8 flex flex-col justify-between">
-                            <div>
-                                <div className="flex items-center justify-between mb-4">
-                                    <h3 className="text-lg font-semibold text-foreground">Pending Quotes</h3>
-                                    <Activity className="h-5 w-5 text-muted-foreground" />
-                                </div>
-                                <div className="mt-4 flex items-baseline gap-2">
-                                    <span className="text-5xl font-bold tracking-tighter">
-                                        {stats.pendingQuotations}
-                                    </span>
-                                    <span className="text-sm font-medium text-orange-500">Action Needed</span>
-                                </div>
-                                <p className="text-sm text-muted-foreground mt-2">Quotations awaiting confirmation.</p>
-                            </div>
-
-                            <div className="mt-6 w-full bg-slate-100 dark:bg-slate-800 rounded-full h-3 overflow-hidden">
-                                {/* Visualize pending vs total bookings roughly (mock ratio for visuals) */}
-                                <div
-                                    className="bg-orange-400 h-full rounded-full transition-all duration-1000 ease-out"
-                                    style={{ width: `${Math.min((stats.pendingQuotations / (stats.totalBookings || 1)) * 100, 100)}%` }}
-                                ></div>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Consultant Sales Performance Section */}
-                    <div className="glass-card rounded-[2.5rem] p-8">
-                        <div className="flex items-center justify-between mb-8">
-                            <div>
-                                <h3 className="text-xl font-bold text-foreground">Consultant Sales Performance</h3>
-                                <p className="text-sm text-muted-foreground mt-1">Total revenue generated by each team member this {periodLabel}.</p>
-                            </div>
-                            <div className="flex items-center gap-2 px-4 py-2 bg-slate-50 dark:bg-slate-800 rounded-xl">
-                                <Users className="w-4 h-4 text-primary" />
-                                <span className="text-sm font-bold text-primary">{stats.userSalesData.length} Agents</span>
-                            </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-6">
-                            {stats.userSalesData.length === 0 ? (
-                                <div className="text-center py-12 text-muted-foreground border-2 border-dashed rounded-3xl">
-                                    No sales data found for this period.
-                                </div>
-                            ) : (
-                                stats.userSalesData.map((user, index) => (
-                                    <div key={user.name} className="group relative">
-                                        <div className="flex items-center justify-between mb-3">
-                                            <div className="flex items-center gap-4">
-                                                <div className={`flex items-center justify-center w-8 h-8 rounded-full text-xs font-bold ${
-                                                    index === 0 ? 'bg-amber-100 text-amber-700' : 
-                                                    index === 1 ? 'bg-slate-100 text-slate-700' :
-                                                    index === 2 ? 'bg-orange-50 text-orange-700' :
-                                                    'bg-slate-50 text-slate-500'
-                                                }`}>
-                                                    #{index + 1}
-                                                </div>
-                                                <div>
-                                                    <p className="font-semibold text-foreground group-hover:text-primary transition-colors">{user.name}</p>
-                                                    <p className="text-xs text-muted-foreground">{user.count} total bookings</p>
-                                                </div>
-                                            </div>
-                                            <div className="text-right">
-                                                <p className="text-lg font-bold text-foreground">KES {user.total.toLocaleString()}</p>
-                                                <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-bold">Total Sales</p>
-                                            </div>
-                                        </div>
-                                        <div className="w-full bg-slate-100 dark:bg-slate-800 h-2 rounded-full overflow-hidden">
-                                            <div 
-                                                className={`h-full rounded-full transition-all duration-1000 ease-out ${
-                                                    index === 0 ? 'bg-primary' : 'bg-primary/60'
-                                                }`}
-                                                style={{ width: `${(user.total / (stats.userSalesData[0]?.total || 1)) * 100}%` }}
-                                            />
-                                        </div>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </div>
-                </div>
-
-                {/* Right Column (Lists) */}
-                <div className="space-y-6">
-                    {/* Lead Sources Card */}
-                    <div className="glass-card rounded-[2rem] p-6 min-h-[200px]">
-                        <div className="flex items-center justify-between mb-6">
-                            <div className="flex items-center gap-3">
-                                <div className="p-2 bg-slate-100 dark:bg-slate-800 rounded-xl">
-                                    <Users className="w-5 h-5 text-slate-600 dark:text-slate-300" />
-                                </div>
-                                <h3 className="font-semibold text-foreground">Lead Sources</h3>
-                            </div>
-                            <Link to="/reports/leads" className="w-8 h-8 rounded-full bg-slate-50 dark:bg-slate-800 shadow-sm flex items-center justify-center hover:bg-primary/10 transition-colors group">
-                                <ArrowUpRight className="w-4 h-4 text-brand-500 group-hover:scale-110 transition-transform" />
-                            </Link>
-                        </div>
-
-                        <div className="space-y-4">
-                            {stats.leadSourceData?.slice(0, 4).map((source, i) => {
-                                const colors = [
-                                    { bg: 'bg-brand-50 dark:bg-brand-500/10', text: 'text-brand-700 dark:text-brand-300' },
-                                    { bg: 'bg-emerald-50 dark:bg-emerald-500/10', text: 'text-emerald-700 dark:text-emerald-300' },
-                                    { bg: 'bg-amber-50 dark:bg-amber-500/10', text: 'text-amber-700 dark:text-amber-300' },
-                                    { bg: 'bg-rose-50 dark:bg-rose-500/10', text: 'text-rose-700 dark:text-rose-300' },
-                                ];
-                                const color = colors[i % colors.length];
-
-                                return (
-                                    <div key={i} className={`flex items-center justify-between group cursor-pointer p-3 rounded-xl transition-all hover:scale-[1.02] ${color.bg}`}>
-                                        <div className="flex items-center gap-3">
-                                            <div>
-                                                <p className={`text-sm font-semibold ${color.text}`}>{source.name}</p>
-                                            </div>
-                                        </div>
-                                        <div className="text-right">
-                                            <p className={`text-sm font-bold ${color.text}`}>{source.value}</p>
-                                            <p className={`text-[10px] uppercase tracking-wide opacity-70 ${color.text}`}>Leads</p>
-                                        </div>
-                                    </div>
-                                );
+                                <th scope="col" className="px-2 py-2 text-right font-medium">Contribution</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                            {consultants.map((person, index) => {
+                                const first = person.id === leader?.id && leader.revenue > 0;
+                                const ratio = data && data.totals.revenue > 0 ? person.revenue / data.totals.revenue : undefined;
+                                return <tr key={person.id} className={first ? 'bg-brand-50/55' : 'hover:bg-gray-50'}>
+                                    <td className="py-2.5 pl-2 tabular-nums text-gray-600">{index + 1}</td>
+                                    <th scope="row" className="px-2 py-2.5 text-left font-medium text-gray-900">{person.name}</th>
+                                    <td className="px-2 py-2.5 text-right tabular-nums text-gray-700">{countFormat.format(person.count)}</td>
+                                    <td className="whitespace-nowrap px-2 py-2.5 text-right font-medium tabular-nums text-gray-900">{kes.format(person.revenue)}</td>
+                                    <td className="px-2 py-2.5 text-right text-xs tabular-nums text-gray-700">
+                                        <span>{ratio === undefined ? '—' : percentage.format(ratio)}</span>
+                                        {ratio !== undefined && <span className="ml-auto mt-1 block w-16"><Bar ratio={ratio} accent={first} /></span>}
+                                    </td>
+                                </tr>;
                             })}
-                            {(!stats.leadSourceData || stats.leadSourceData.length === 0) && (
-                                <p className="text-sm text-muted-foreground text-center py-4">No data available</p>
-                            )}
-                        </div>
-                    </div>
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </Section>
+    );
+}
 
-                    {/* Top Properties List */}
-                    <div className="glass-card rounded-[2rem] p-6 flex flex-col h-fit">
-                        <div className="flex items-center justify-between mb-6">
-                            <div>
-                                <h3 className="font-semibold text-foreground">Top Properties</h3>
-                                <p className="text-xs text-muted-foreground mt-0.5">Most booked destinations</p>
+function Rankings({ data, loading, range }: { data?: DashboardSummary; loading: boolean; range: DateRange }) {
+    return (
+        <div className="grid min-w-0 content-start gap-3 sm:grid-cols-2 xl:grid-cols-1">
+            <Section title="Top properties" action={<Link to={`/properties/top?from=${range.start}&to=${range.end}`} className={linkStyle}>View all</Link>}>
+                {loading ? <Skeleton className="h-28 w-full" /> : !data?.properties.length ? <Empty>No property bookings in this period.</Empty> : (
+                    <ol className="space-y-2.5">
+                        {data.properties.map(property => <li key={property.name}>
+                            <div className="mb-1 flex justify-between gap-3 text-xs">
+                                <span className="break-words font-medium text-gray-800">{property.name}</span>
+                                <span className="tabular-nums text-gray-700" aria-label={`${property.count} bookings`}>{countFormat.format(property.count)}</span>
                             </div>
-                            <Link to="/properties/top" className="w-8 h-8 rounded-full bg-white dark:bg-slate-800 shadow-sm flex items-center justify-center hover:bg-primary/10 transition-colors group">
-                                <ArrowUpRight className="w-4 h-4 text-emerald-500 group-hover:scale-110 transition-transform" />
-                            </Link>
-                        </div>
+                            <Bar ratio={property.count / data.properties[0].count} />
+                        </li>)}
+                    </ol>
+                )}
+            </Section>
+            <Section title="Top clients" action={<Link to={`/reports/clients?from=${range.start}&to=${range.end}`} className={linkStyle}>View all</Link>}>
+                {loading ? <Skeleton className="h-28 w-full" /> : !data?.clients.length ? <Empty>No client bookings in this period.</Empty> : (
+                    <ol className="divide-y divide-gray-100">
+                        {data.clients.map(client => {
+                            const initials = client.name.split(/\s+/).filter((_, index, words) => index === 0 || index === words.length - 1)
+                                .map(word => Array.from(word)[0]).join('').toLocaleUpperCase();
+                            return <li key={client.name} className="flex flex-wrap items-center gap-2 py-2 first:pt-0 last:pb-0">
+                                <span aria-hidden="true" className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-gray-100 text-[10px] font-semibold text-gray-700">{initials}</span>
+                                <span className="min-w-[5rem] flex-1">
+                                    <span className="block break-words text-xs font-medium text-gray-900">{client.name}</span>
+                                    <span className="block text-xs text-gray-600">{countFormat.format(client.count)} {client.count === 1 ? 'booking' : 'bookings'}</span>
+                                </span>
+                                {client.hasRevenue && <span className="ml-auto text-xs font-medium tabular-nums text-gray-800">{kes.format(client.revenue)}</span>}
+                            </li>;
+                        })}
+                    </ol>
+                )}
+            </Section>
+        </div>
+    );
+}
 
-                        <div className="space-y-6 relative border-l-2 border-slate-200 dark:border-slate-800 ml-6">
-                            {stats.topProperties.slice(0, 5).map((prop, i) => (
-                                <div key={i} className="relative pl-6">
-                                    <div className={`absolute -left-[9px] top-1 w-4 h-4 rounded-full border-2 border-white dark:border-slate-900 ${i === 0 ? 'bg-primary' : 'bg-slate-300 dark:bg-slate-700'}`}></div>
-                                    <div className="flex justify-between items-start">
-                                        <div>
-                                            <p className="text-sm font-medium text-foreground line-clamp-1">{prop.name}</p>
-                                            <p className="text-xs text-muted-foreground mt-0.5">Popular</p>
-                                        </div>
-                                        <span className="text-sm font-bold text-foreground">{prop.bookings}</span>
-                                    </div>
-                                    {/* Mini progress bar */}
-                                    <div className="mt-2 w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full overflow-hidden">
-                                        <div
-                                            className="bg-primary h-full rounded-full"
-                                            style={{ width: `${(prop.bookings / (stats.topProperties[0]?.bookings || 1)) * 100}%` }}
-                                        ></div>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
+export default function Dashboard() {
+    const { profile, user } = useAuth();
+    const metadataName: unknown = user?.user_metadata.full_name;
+    const name = profile?.full_name?.trim() || (typeof metadataName === 'string' ? metadataName.trim() : '');
+    const [selection, setSelection] = useState<DateSelection>({ period: 'year' });
+    const [metric, setMetric] = useState<ChartMetric>('count');
+    const { current, previous } = dashboardRanges(selection.period === 'all' ? 'year' : selection.period, new Date(), selection.custom);
+    const { stats, loading, error, retry } = useDashboardStats(current, previous);
+    return (
+        <div className="space-y-3 text-gray-900">
+            <header className="flex flex-wrap items-start justify-between gap-2 pb-1">
+                <h1 className="text-[27px] font-semibold leading-tight tracking-tight">{name ? `Hello, ${name.split(/\s+/)[0]}` : 'Hello'}</h1>
+                <DashboardDateFilter selection={selection} current={current} onChange={setSelection} />
+            </header>
+
+            {error ? <div role="alert" className={cn(card, 'flex flex-wrap items-center justify-between gap-2 p-4 text-sm')}>
+                <p>Dashboard data could not be loaded.</p>
+                <button type="button" className={cn(inputStyle, 'hover:bg-gray-50')} onClick={retry}>Retry</button>
+            </div> : (
+                <div aria-busy={loading} className="space-y-3">
+                    {loading && <p role="status" className="sr-only">Loading dashboard data</p>}
+                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                        <Metric label="Total Revenue" icon={Wallet} loading={loading} value={stats && kes.format(stats.totals.revenue)}
+                            comparison={stats && <Growth value={stats.totals.revenue} previous={stats.comparison.revenue} baseline={stats.comparison.hasRevenue} range={previous} />} />
+                        <Metric label="Total Bookings" icon={ClipboardList} loading={loading} value={stats && countFormat.format(stats.totals.count)}
+                            comparison={stats && <Growth value={stats.totals.count} previous={stats.comparison.count} baseline={stats.comparison.count > 0} range={previous} />} />
+                        <Metric label="Pending Quotes" icon={FileClock} loading={loading} value={stats && countFormat.format(stats.pendingQuotes)}
+                            attention={!!stats?.pendingQuotes}
+                            action={<Link className={linkStyle} to={`/quotations?status=Tentative&from=${current.start}&to=${current.end}`}>View quotes <ArrowUpRight aria-hidden="true" className="inline h-3 w-3" /></Link>} />
+                        <Metric label="Total Leads" icon={Users} loading={loading} value={stats && countFormat.format(stats.leadTotal)}
+                            comparison={stats && <span>Booking-linked leads</span>} />
                     </div>
-                    {/* Top Clients List */}
-                    <div className="glass-card rounded-[2rem] p-6 min-h-[200px] transition-all hover:shadow-md">
-                        <div className="flex items-center justify-between mb-6">
-                            <div className="flex items-center gap-3">
-                                <div className="p-2 bg-brand-50 rounded-xl">
-                                    <Award className="w-5 h-5 text-brand-600" />
-                                </div>
-                                <h3 className="font-semibold text-foreground">Top Clients</h3>
-                            </div>
-                            <Link to="/reports/clients" className="w-8 h-8 rounded-full bg-slate-50 dark:bg-slate-800 shadow-sm flex items-center justify-center hover:bg-primary/10 transition-colors group">
-                                <ArrowUpRight className="w-4 h-4 text-brand-500 group-hover:scale-110 transition-transform" />
-                            </Link>
-                        </div>
-
-                        <div className="space-y-4">
-                            {stats.topClients?.map((client, i) => (
-                                <div key={i} className="flex items-center justify-between group cursor-pointer p-2 rounded-xl transition-all hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                                    <div className="flex items-center gap-3">
-                                        <div className="w-10 h-10 rounded-full bg-brand-100 flex items-center justify-center text-brand-700 font-bold text-xs uppercase">
-                                            {client.name.charAt(0)}
-                                        </div>
-                                        <div>
-                                            <p className="text-sm font-semibold text-foreground uppercase truncate max-w-[120px]">{client.name}</p>
-                                            <p className="text-[10px] text-muted-foreground italic">Repeat Guest</p>
-                                        </div>
-                                    </div>
-                                    <div className="text-right">
-                                        <p className="text-sm font-bold text-brand-600">{client.count}</p>
-                                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Bookings</p>
-                                    </div>
-                                </div>
-                            ))}
-                            {(!stats.topClients || stats.topClients.length === 0) && (
-                                <p className="text-sm text-muted-foreground text-center py-4">No data available</p>
-                            )}
-                        </div>
+                    <div className="grid items-stretch gap-3 xl:grid-cols-3">
+                        <Performance data={stats} loading={loading} metric={metric} onMetric={setMetric} />
+                        <LeadSources data={stats} loading={loading} />
+                    </div>
+                    <div className="grid items-start gap-3 xl:grid-cols-3">
+                        <Consultants data={stats} loading={loading} />
+                        <Rankings data={stats} loading={loading} range={current} />
                     </div>
                 </div>
-            </div >
-        </div >
+            )}
+        </div>
     );
 }

@@ -13,6 +13,7 @@ export interface Property {
 
 export interface BookingVoucher {
     id: string;
+    client_id?: string | null;
     reference_number: string;
     consultant_id: string;
     guest_name: string;
@@ -42,6 +43,7 @@ export interface BookingVoucher {
     departure_airline?: string;
     flight_departure_date?: string;
     departure_time?: string;
+    itinerary_details?: BookingItinerary | null;
     special_transport_note?: string;
     driver_contact?: string;
     dietary_requirements?: string;
@@ -55,6 +57,30 @@ export interface BookingVoucher {
         full_name: string;
         color?: string;
     } | null;
+}
+
+export interface BookingItinerary {
+    outbound?: FlightLegDetails;
+    return?: FlightLegDetails;
+    arrival_transfer?: TransferDetails;
+    departure_transfer?: TransferDetails;
+}
+
+export interface FlightLegDetails {
+    flight_number?: string;
+    airline_logo_url?: string;
+    departure_airport?: string;
+    arrival_airport?: string;
+    other_date?: string;
+    other_time?: string;
+}
+
+export interface TransferDetails {
+    type?: string;
+    pickup_location?: string;
+    pickup_time?: string;
+    destination?: string;
+    instructions?: string;
 }
 
 export interface RoomDetail {

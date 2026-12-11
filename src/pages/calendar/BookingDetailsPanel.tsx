@@ -1,156 +1,191 @@
-import type { BookingVoucher } from '../../types';
-import { MapPin, Calendar, Users, Plane, Clock, User, Briefcase } from 'lucide-react';
-import { format, differenceInDays } from 'date-fns';
+import { useState, type ReactNode } from 'react';
+import { ArrowRight, ChevronRight, Plane } from 'lucide-react';
+import type { BookingVoucher, FlightLegDetails, TransferDetails } from '../../types';
 
-interface BookingDetailsPanelProps {
-    booking: BookingVoucher;
+import { isAirTravel } from './calendarEvents';
+
+import { bookingNights, bookingRoomTypes, formatTripDate, tripStatus, tripStatuses } from '../../lib/clientTrips';
+import { dashboardDate } from '../../lib/dashboardMetrics';
+
+function dateAndTime(date?: string, time?: string) {
+    return [formatTripDate(date), time?.replace(/^(\d{2}:\d{2}):00$/, '$1')].filter(Boolean).join(' · ');
 }
 
-export default function BookingDetailsPanel({ booking }: BookingDetailsPanelProps) {
-    const formatDate = (dateStr: string) => {
-        try {
-            return format(new Date(dateStr), 'MMM d, yyyy');
-        } catch (e) {
-            return dateStr;
-        }
-    };
-
-    const nights = booking.number_of_nights || (booking.check_in_date && booking.check_out_date
-        ? differenceInDays(new Date(booking.check_out_date), new Date(booking.check_in_date))
-        : 0);
-
-    const roomTypeDisplay = booking.room_details?.length
-        ? booking.room_details.map(r => r.room_type).filter(Boolean).join(', ')
-        : booking.room_type || 'N/A';
-
+export function BookingDetailsHeader({ booking, onClient }: { booking: BookingVoucher; onClient?: () => void }) {
+    const status = tripStatuses[tripStatus(booking, dashboardDate.format(new Date()))];
     return (
-        <div className="space-y-8 pb-10">
-            {/* Header / Guest Info */}
-            <div className="flex flex-col gap-1">
-                <div className="flex items-center gap-2">
-                    <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-lg">
-                        {booking.guest_name.charAt(0).toUpperCase()}
-                    </div>
-                    <div>
-                        <h3 className="text-xl font-bold text-gray-900">{booking.guest_name}</h3>
-                        {booking.guest_nationality && (
-                            <p className="text-sm text-gray-500">From {booking.guest_nationality}</p>
-                        )}
-                    </div>
-                </div>
-                <div className="mt-3 flex items-center gap-2">
-                    <span className={`inline-flex items-center rounded-md px-2 py-1 text-xs font-medium ring-1 ring-inset ${booking.status === 'cancelled'
-                        ? 'bg-red-50 text-red-700 ring-red-600/10'
-                        : 'bg-green-50 text-green-700 ring-green-600/10'
-                        }`}>
-                        {booking.status === 'cancelled' ? 'Cancelled' : 'Confirmed'}
+        <div className="flex items-start gap-3">
+            <div aria-hidden="true" className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary/10 text-sm font-semibold text-gray-900">
+                {booking.guest_name.trim().charAt(0).toUpperCase()}
+            </div>
+            <div className="min-w-0">
+                <h3 className="break-words text-lg font-semibold leading-tight text-gray-950">
+                    {onClient ? <button type="button" onClick={onClient}
+                        className="inline-flex max-w-full items-center gap-1 rounded text-left hover:text-brand-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700">
+                        <span className="min-w-0 break-words">{booking.guest_name}</span>
+                        <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-gray-500" />
+                    </button> : booking.guest_name}
+                </h3>
+                {booking.guest_nationality && <p className="mt-1 text-sm text-gray-600">{booking.guest_nationality}</p>}
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                    <span className={`rounded-md px-2 py-1 font-medium ${status.color}`}>
+                        {status.label}
                     </span>
-                    <span className="text-xs text-gray-400">Ref: {booking.reference_number || 'N/A'}</span>
+                    {booking.reference_number && <span className="break-all text-gray-600">{booking.reference_number}</span>}
                 </div>
             </div>
+        </div>
+    );
+}
 
-            {/* Stay Details */}
-            <div className="border-t border-gray-100 pt-6">
-                <h4 className="flex items-center gap-2 text-sm font-semibold text-gray-900 mb-4">
-                    <MapPin className="h-4 w-4 text-primary" /> Stay Information
-                </h4>
-                <div className="bg-gray-50 rounded-lg p-4 space-y-3">
-                    <div>
-                        <p className="text-xs font-medium text-gray-500 uppercase">Property</p>
-                        <p className="text-base font-medium text-gray-900">{booking.property_name}</p>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                        <div>
-                            <p className="text-xs font-medium text-gray-500 uppercase">Room Type</p>
-                            <p className="text-sm text-gray-900 line-clamp-2" title={roomTypeDisplay}>{roomTypeDisplay}</p>
-                        </div>
-                        <div>
-                            <p className="text-xs font-medium text-gray-500 uppercase">Meal Plan</p>
-                            <p className="text-sm text-gray-900">{booking.meal_plan || 'N/A'}</p>
-                        </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4 pt-2 border-t border-gray-200/50">
-                        <div>
-                            <p className="text-xs font-medium text-gray-500 uppercase">Check In</p>
-                            <div className="flex items-center gap-1.5 text-sm text-gray-900 mt-0.5">
-                                <Calendar className="h-3.5 w-3.5 text-gray-400" />
-                                {formatDate(booking.check_in_date)}
-                            </div>
-                        </div>
-                        <div>
-                            <p className="text-xs font-medium text-gray-500 uppercase">Check Out</p>
-                            <div className="flex items-center gap-1.5 text-sm text-gray-900 mt-0.5">
-                                <Calendar className="h-3.5 w-3.5 text-gray-400" />
-                                {formatDate(booking.check_out_date)}
-                            </div>
-                        </div>
-                    </div>
-                    <p className="text-xs text-right text-gray-400 italic">
-                        {nights} Night{nights !== 1 ? 's' : ''}
-                    </p>
+function Section({ title, children }: { title: string; children: ReactNode }) {
+    return (
+        <section className="space-y-3 border-b border-gray-200 py-4 last:border-b-0">
+            <h4 className="text-sm font-semibold text-gray-900">{title}</h4>
+            {children}
+        </section>
+    );
+}
+
+function Detail({ label, value }: { label: string; value?: ReactNode }) {
+    if (!value) return null;
+    return (
+        <div className="min-w-0">
+            <dt className="text-xs text-gray-600">{label}</dt>
+            <dd className="mt-0.5 whitespace-pre-line break-words text-sm font-medium text-gray-900">{value}</dd>
+        </div>
+    );
+}
+
+function AirlineLogo({ url }: { url?: string }) {
+    const [failed, setFailed] = useState(false);
+    return url && /^https?:\/\//i.test(url) && !failed ? (
+        <img src={url} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="h-8 w-8 shrink-0 rounded object-contain" />
+    ) : (
+        <Plane aria-hidden="true" className="h-4 w-4 shrink-0 text-gray-500" />
+    );
+}
+
+function Flight({ label, airline, leg, departure, arrival }: {
+    label: string;
+    airline?: string;
+    leg?: FlightLegDetails;
+    departure: string;
+    arrival: string;
+}) {
+    return (
+        <div className="rounded-lg border border-gray-200">
+            <div className="px-3 py-2.5">
+                <p className="text-xs font-medium text-gray-600">{label}</p>
+                <div className="mt-1 flex items-center gap-2">
+                    <AirlineLogo key={leg?.airline_logo_url} url={leg?.airline_logo_url} />
+                    <p className="min-w-0 flex-1 break-words text-sm font-semibold text-gray-950">{airline?.trim() || 'Airline not recorded'}</p>
+                    {leg?.flight_number && <span className="max-w-[40%] break-words text-xs font-medium text-gray-600">{leg.flight_number}</span>}
                 </div>
             </div>
-
-            {/* Guest Composition */}
-            <div className="border-t border-gray-100 pt-6">
-                <h4 className="flex items-center gap-2 text-sm font-semibold text-gray-900 mb-4">
-                    <Users className="h-4 w-4 text-primary" /> Guests & Rooms
-                </h4>
-                <div className="grid grid-cols-3 gap-4">
-                    <div className="text-center p-3 bg-white border border-gray-100 rounded-lg shadow-sm">
-                        <p className="text-2xl font-bold text-gray-900">{booking.number_of_adults}</p>
-                        <p className="text-xs text-gray-500">Adults</p>
-                    </div>
-                    <div className="text-center p-3 bg-white border border-gray-100 rounded-lg shadow-sm">
-                        <p className="text-2xl font-bold text-gray-900">{booking.number_of_children}</p>
-                        <p className="text-xs text-gray-500">Children</p>
-                    </div>
-                    <div className="text-center p-3 bg-white border border-gray-100 rounded-lg shadow-sm">
-                        <p className="text-2xl font-bold text-gray-900">{booking.number_of_rooms}</p>
-                        <p className="text-xs text-gray-500">Rooms</p>
-                    </div>
-                </div>
-            </div>
-
-            {/* Transport */}
-            <div className="border-t border-gray-100 pt-6">
-                <h4 className="flex items-center gap-2 text-sm font-semibold text-gray-900 mb-4">
-                    <Plane className="h-4 w-4 text-primary" /> Arrival & Transport
-                </h4>
-                <div className="space-y-4">
-                    <div className="flex items-start gap-3">
-                        <Clock className="h-5 w-5 text-gray-400 mt-0.5" />
-                        <div>
-                            <p className="text-sm font-medium text-gray-900">Arrival Time</p>
-                            <p className="text-sm text-gray-600">{booking.arrival_time || 'Not specified'}</p>
-                        </div>
-                    </div>
-                    {(booking.mode_of_transport || booking.flight_details) && (
-                        <div className="flex items-start gap-3">
-                            <Briefcase className="h-5 w-5 text-gray-400 mt-0.5" />
-                            <div>
-                                <p className="text-sm font-medium text-gray-900">Transport Details</p>
-                                <p className="text-sm text-gray-600">{booking.mode_of_transport}</p>
-                                {booking.flight_details && (
-                                    <p className="text-sm text-gray-500">{booking.flight_details}</p>
-                                )}
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </div>
-
-
-
-            {/* Driver Contact */}
-            {booking.driver_contact && (
-                <div className="border-t border-gray-100 pt-6">
-                    <h4 className="flex items-center gap-2 text-sm font-semibold text-gray-900 mb-4">
-                        <User className="h-4 w-4 text-primary" /> Driver Contact
-                    </h4>
-                    <p className="text-sm text-gray-600">{booking.driver_contact}</p>
-                </div>
+            {(leg?.departure_airport || leg?.arrival_airport || departure || arrival) && (
+                <dl className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 border-t border-dashed border-gray-200 px-3 py-2.5">
+                    <Detail label="Departure" value={<>{leg?.departure_airport}<span className="block text-xs font-normal text-gray-600">{departure}</span>{!leg?.departure_airport && !departure && '—'}</>} />
+                    <ArrowRight aria-hidden="true" className="mt-4 h-4 w-4 text-gray-400" />
+                    <Detail label="Arrival" value={<>{leg?.arrival_airport}<span className="block text-xs font-normal text-gray-600">{arrival}</span>{!leg?.arrival_airport && !arrival && '—'}</>} />
+                </dl>
             )}
         </div>
+    );
+}
+
+function Transfer({ label, transfer }: { label: string; transfer?: TransferDetails }) {
+    if (!Object.values(transfer ?? {}).some(value => value?.trim())) return null;
+    return (
+        <div className="space-y-2">
+            <p className="text-sm font-semibold text-gray-900">{label}</p>
+            <dl className="grid grid-cols-2 gap-2">
+                <Detail label="Transfer type" value={transfer?.type} />
+                <Detail label="Pickup location" value={transfer?.pickup_location} />
+                <Detail label="Pickup time (local)" value={dateAndTime(undefined, transfer?.pickup_time)} />
+                <Detail label="Destination" value={transfer?.destination} />
+                {transfer?.instructions && <div className="col-span-2"><Detail label="Instructions" value={transfer.instructions} /></div>}
+            </dl>
+        </div>
+    );
+}
+
+export default function BookingDetailsPanel({ booking }: { booking: BookingVoucher }) {
+    const nights = bookingNights(booking);
+    const roomTypes = bookingRoomTypes(booking);
+
+    const itinerary = booking.itinerary_details;
+    const outbound = booking.mode_of_transport ? isAirTravel(booking.mode_of_transport) : Boolean(booking.airline?.trim());
+    const returnFlight = booking.departure_mode_of_transport ? isAirTravel(booking.departure_mode_of_transport) : Boolean(booking.departure_airline?.trim());
+    const arrivalTravel = !outbound && [booking.mode_of_transport, dateAndTime(booking.flight_arrival_date, booking.arrival_time)].filter(Boolean).join(' · ');
+    const departureTravel = !returnFlight && [booking.departure_mode_of_transport, dateAndTime(booking.flight_departure_date, booking.departure_time)].filter(Boolean).join(' · ');
+    const transfers = [itinerary?.arrival_transfer, itinerary?.departure_transfer].some(
+        transfer => Object.values(transfer ?? {}).some(value => value?.trim())
+    );
+
+    return (
+        <>
+            <Section title="Accommodation">
+                <p className="break-words text-base font-semibold text-gray-950">{booking.property_name}</p>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+                    <Detail label="Check-in" value={formatTripDate(booking.check_in_date)} />
+                    <Detail label="Check-out" value={formatTripDate(booking.check_out_date)} />
+                    <div className="col-span-2">
+                        <Detail label="Stay length" value={nights !== undefined ? `${nights} ${nights === 1 ? 'night' : 'nights'}` : undefined} />
+                    </div>
+                    {roomTypes.length > 0 && <div className="col-span-2">
+                        <Detail label="Room type" value={roomTypes.join('\n')} />
+                    </div>}
+                    <Detail label="Meal plan" value={booking.meal_plan} />
+                </dl>
+            </Section>
+
+            <Section title="Guests & Rooms">
+                <dl className="grid grid-cols-3 divide-x divide-gray-200">
+                    {([
+                        ['Adults', booking.number_of_adults],
+                        ['Children', booking.number_of_children],
+                        ['Rooms', booking.number_of_rooms],
+                    ] as const).map(([label, count]) => (
+                        <div key={label} className="flex flex-wrap items-baseline justify-center gap-x-1.5 px-1 text-gray-900">
+                            <dt className="order-2 text-xs text-gray-600">{label}</dt>
+                            <dd className="text-lg font-semibold tabular-nums">{count ?? '—'}</dd>
+                        </div>
+                    ))}
+                </dl>
+            </Section>
+
+            {(outbound || returnFlight || booking.flight_details) && (
+                <Section title="Flight Details">
+                    {outbound && <Flight label="Outbound" airline={booking.airline} leg={itinerary?.outbound}
+                        departure={dateAndTime(itinerary?.outbound?.other_date, itinerary?.outbound?.other_time)}
+                        arrival={dateAndTime(booking.flight_arrival_date, booking.arrival_time)}
+                    />}
+                    {returnFlight && <Flight label="Return" airline={booking.departure_airline} leg={itinerary?.return}
+                        departure={dateAndTime(booking.flight_departure_date, booking.departure_time)}
+                        arrival={dateAndTime(itinerary?.return?.other_date, itinerary?.return?.other_time)}
+                    />}
+                    {booking.flight_details && <p className="whitespace-pre-line break-words text-sm text-gray-700">{booking.flight_details}</p>}
+                </Section>
+            )}
+
+            {(transfers || booking.driver_contact) && (
+                <Section title="Transfers">
+                    <Transfer label="Arrival transfer" transfer={itinerary?.arrival_transfer} />
+                    <Transfer label="Departure transfer" transfer={itinerary?.departure_transfer} />
+                    {booking.driver_contact && <dl><Detail label="Driver contact" value={booking.driver_contact} /></dl>}
+                </Section>
+            )}
+
+            {(arrivalTravel || departureTravel || booking.special_transport_note) && (
+                <Section title="Travel information">
+                    <dl className="space-y-2">
+                        <Detail label="Arrival" value={arrivalTravel} />
+                        <Detail label="Departure" value={departureTravel} />
+                        <Detail label="Transport notes" value={booking.special_transport_note} />
+                    </dl>
+                </Section>
+            )}
+        </>
     );
 }

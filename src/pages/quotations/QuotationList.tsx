@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import type { QuotationVoucher } from '../../types';
 import { Plus, Calendar, Search, ChevronLeft, ChevronRight } from 'lucide-react';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
+import { rangeBoundaries, validDashboardDate, type DateRange } from '../../lib/dashboardMetrics';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import {
@@ -20,6 +21,15 @@ import { Switch } from '../../components/ui/Switch';
 import { Label } from '../../components/ui/Label';
 
 export default function QuotationList() {
+    const [params] = useSearchParams();
+    const pending = params.get('status') === 'Tentative';
+    const from = params.get('from');
+    const to = params.get('to');
+    const range = pending && validDashboardDate(from) && validDashboardDate(to) && from <= to ? { start: from, end: to } : undefined;
+    return <Quotations key={JSON.stringify([pending, range])} pending={pending} range={range} />;
+}
+
+function Quotations({ pending, range }: { pending: boolean; range?: DateRange }) {
     const navigate = useNavigate();
     const [quotations, setQuotations] = useState<QuotationVoucher[]>([]);
     const [loading, setLoading] = useState(true);
@@ -29,26 +39,38 @@ export default function QuotationList() {
     const itemsPerPage = 15;
     const { user } = useAuth();
 
+    const bounds = range ? rangeBoundaries(range) : undefined;
+    const startDate = bounds?.start;
+    const endDate = bounds?.end;
+
     useEffect(() => {
-        fetchQuotations();
-    }, []);
+        let active = true;
 
-    const fetchQuotations = async () => {
-        try {
-            const { data, error } = await supabase
-                .from('quotation_vouchers')
-                .select('*, profiles(full_name)')
-                .order('created_at', { ascending: false });
-
-            if (error) throw error;
-            // @ts-ignore - Supabase types might not automatically view the joined data without casting, but it works at runtime
-            setQuotations(data || []);
-        } catch (error) {
-            console.error('Error fetching quotations:', error);
-        } finally {
-            setLoading(false);
+        async function fetchQuotations() {
+            try {
+                const rows: QuotationVoucher[] = [];
+                const pageSize = 1000;
+                for (let offset = 0; active; offset += pageSize) {
+                    let query = supabase.from('quotation_vouchers').select('*, profiles(full_name)');
+                    if (pending) query = query.eq('booking_status', 'Tentative');
+                    if (startDate && endDate) query = query.gte('created_at', startDate).lt('created_at', endDate);
+                    const { data, error } = await query.order('created_at', { ascending: false })
+                        .order('id').range(offset, offset + pageSize - 1);
+                    if (error) throw error;
+                    rows.push(...(data ?? []));
+                    if (!data || data.length < pageSize) break;
+                }
+                if (active) setQuotations(rows);
+            } catch (error) {
+                if (active) console.error('Error fetching quotations:', error);
+            } finally {
+                if (active) setLoading(false);
+            }
         }
-    };
+
+        void fetchQuotations();
+        return () => { active = false; };
+    }, [pending, startDate, endDate]);
 
     const filteredQuotations = quotations.filter(quote => {
         const matchesSearch = 
@@ -66,10 +88,6 @@ export default function QuotationList() {
         currentPage * itemsPerPage
     );
 
-    useEffect(() => {
-        setCurrentPage(1);
-    }, [searchTerm]);
-
     if (loading) return (
         <div className="flex items-center justify-center p-8">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
@@ -80,8 +98,13 @@ export default function QuotationList() {
         <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h1 className="text-3xl font-bold tracking-tight text-foreground">Quotations</h1>
-                    <p className="text-muted-foreground mt-1">Manage all client travel quotations.</p>
+                    <h1 className="text-3xl font-bold tracking-tight text-foreground">{pending ? 'Pending quotations' : 'Quotations'}</h1>
+                    {pending ? (
+                        <div className="mt-1 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+                            {range && <span>{format(parseISO(range.start), 'd MMM yyyy')} – {format(parseISO(range.end), 'd MMM yyyy')}</span>}
+                            <Link to="/quotations" className="font-medium text-brand-800 hover:underline">View all quotations</Link>
+                        </div>
+                    ) : <p className="text-muted-foreground mt-1">Manage all client travel quotations.</p>}
                 </div>
                 <Link to="/quotations/new">
                     <Button>
@@ -99,7 +122,7 @@ export default function QuotationList() {
                             <Switch 
                                 id="show-mine-quotes" 
                                 checked={showOnlyMine}
-                                onCheckedChange={setShowOnlyMine}
+                                onCheckedChange={checked => { setShowOnlyMine(checked); setCurrentPage(1); }}
                             />
                             <Label htmlFor="show-mine-quotes" className="text-sm font-medium cursor-pointer">My Quotations</Label>
                         </div>
@@ -110,7 +133,7 @@ export default function QuotationList() {
                                     placeholder="Search quotations..."
                                     className="pl-9"
                                     value={searchTerm}
-                                    onChange={(e) => setSearchTerm(e.target.value)}
+                                    onChange={event => { setSearchTerm(event.target.value); setCurrentPage(1); }}
                                 />
                             </div>
                         </div>

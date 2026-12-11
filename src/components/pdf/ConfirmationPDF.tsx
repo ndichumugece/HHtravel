@@ -1,15 +1,6 @@
-import { Document, Page, Text, View, StyleSheet, Image, Font } from '@react-pdf/renderer';
+import { Document, Page, Text, View, StyleSheet, Image } from '@react-pdf/renderer';
 import type { ConfirmationVoucher, CompanySettings } from '../../types';
 import { format, differenceInDays } from 'date-fns';
-
-// Register fonts
-Font.register({
-    family: 'Roboto',
-    fonts: [
-        { src: 'https://cdnjs.cloudflare.com/ajax/libs/ink/3.1.10/fonts/Roboto/roboto-regular-webfont.ttf', fontWeight: 'normal' },
-        { src: 'https://cdnjs.cloudflare.com/ajax/libs/ink/3.1.10/fonts/Roboto/roboto-bold-webfont.ttf', fontWeight: 'bold' },
-    ],
-});
 
 const theme = {
     primary: '#7c3aed', // Keep fallback structure consistent, but we'll use brandYellow for theme focus
@@ -27,7 +18,7 @@ const styles = StyleSheet.create({
     page: {
         padding: 40,
         backgroundColor: '#ffffff',
-        fontFamily: 'Roboto',
+        fontFamily: 'Helvetica',
         color: theme.textMain,
     },
     // Header

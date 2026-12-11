@@ -1,68 +1,100 @@
+import { useEffect, useId, useRef, type ReactNode, type Ref } from 'react';
 import { X } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { drawerVariants } from '../../lib/motion';
 
 interface SlideOverProps {
     open: boolean;
     onClose: () => void;
-    title?: string;
-    children: React.ReactNode;
+    title: string;
+    header?: ReactNode;
+    children: ReactNode;
+    contentRef?: Ref<HTMLDivElement>;
 }
 
-export default function SlideOver({ open, onClose, title, children }: SlideOverProps) {
+export default function SlideOver({ open, onClose, title, header, children, contentRef }: SlideOverProps) {
+    const titleId = useId();
+    const closeButton = useRef<HTMLButtonElement>(null);
+    const panel = useRef<HTMLElement>(null);
+    const reduceMotion = useReducedMotion();
+
+    useEffect(() => {
+        if (!open) return;
+        const previousFocus = document.activeElement;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        closeButton.current?.focus();
+        return () => {
+            document.body.style.overflow = previousOverflow;
+            if (previousFocus instanceof HTMLElement) previousFocus.focus();
+        };
+    }, [open]);
+
     return createPortal(
         <AnimatePresence>
             {open && (
-                <div className="relative z-50">
-                    {/* Backdrop */}
+                <div className="fixed inset-0 z-50 overflow-hidden">
                     <motion.div
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
-                        transition={{ duration: 0.2 }}
-                        className="fixed inset-0 bg-black/25 backdrop-blur-[4px]"
+                        transition={{ duration: reduceMotion ? 0 : 0.2 }}
+                        className="absolute inset-0 bg-black/25"
                         onClick={onClose}
                         aria-hidden="true"
                     />
-
-                    {/* Panel Container */}
-                    <div className="fixed inset-0 overflow-hidden pointer-events-none">
-                        <div className="absolute inset-0 overflow-hidden">
-                            <div className="fixed inset-y-0 right-0 flex max-w-full pl-10 sm:pl-16">
-                                <motion.div
-                                    variants={drawerVariants}
-                                    initial="initial"
-                                    animate="animate"
-                                    exit="exit"
-                                    className="pointer-events-auto w-screen max-w-md"
-                                >
-                                    <div className="flex h-full flex-col overflow-y-scroll bg-white/70 backdrop-blur-xl border-l border-white/20 shadow-2xl">
-                                        <div className="px-4 py-6 sm:px-6 border-b border-gray-200/50">
-                                            <div className="flex items-start justify-between">
-                                                <h2 className="text-lg font-semibold leading-6 text-gray-900" id="slide-over-title">
-                                                    {title}
-                                                </h2>
-                                                <div className="ml-3 flex h-7 items-center">
-                                                    <button
-                                                        type="button"
-                                                        className="relative rounded-md text-gray-400 hover:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary"
-                                                        onClick={onClose}
-                                                    >
-                                                        <span className="sr-only">Close panel</span>
-                                                        <X className="h-6 w-6" aria-hidden="true" />
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div className="relative mt-2 flex-1 px-4 sm:px-6 py-4">
-                                            {children}
-                                        </div>
-                                    </div>
-                                </motion.div>
+                    <motion.aside
+                        ref={panel}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby={titleId}
+                        variants={reduceMotion ? undefined : drawerVariants}
+                        initial="initial"
+                        animate="animate"
+                        exit="exit"
+                        className="absolute inset-y-0 right-0 flex w-full flex-col border-l border-gray-200 bg-white sm:max-w-md"
+                        onKeyDown={event => {
+                            if (event.key === 'Escape') {
+                                event.stopPropagation();
+                                onClose();
+                            }
+                            if (event.key === 'Tab') {
+                                const focusable = panel.current?.querySelectorAll<HTMLElement>(
+                                    'button:not([disabled]), a[href], [tabindex="0"]'
+                                );
+                                if (!focusable?.length) return;
+                                const first = focusable[0];
+                                const last = focusable[focusable.length - 1];
+                                if (event.shiftKey && document.activeElement === first) {
+                                    event.preventDefault();
+                                    last.focus();
+                                } else if (!event.shiftKey && document.activeElement === last) {
+                                    event.preventDefault();
+                                    first.focus();
+                                }
+                            }
+                        }}
+                    >
+                        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-gray-200 px-4 py-4 sm:px-6">
+                            <div className="min-w-0">
+                                <h2 id={titleId} className={header ? 'sr-only' : 'text-lg font-semibold text-gray-900'}>{title}</h2>
+                                {header}
                             </div>
+                            <button
+                                ref={closeButton}
+                                type="button"
+                                aria-label="Close details"
+                                className="grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                                onClick={onClose}
+                            >
+                                <X className="h-5 w-5" aria-hidden="true" />
+                            </button>
+                        </header>
+                        <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6">
+                            {children}
                         </div>
-                    </div>
+                    </motion.aside>
                 </div>
             )}
         </AnimatePresence>,
